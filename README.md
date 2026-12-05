@@ -361,8 +361,9 @@ sends real HTTP to the endpoint: bodies in pieces, malformed and oversized reque
 
 - Selecting several nodes takes Shift-, Ctrl- or ⌘-click, or a Shift-drag box, so it needs a keyboard. There is no
   lasso yet, and on a touch screen one node is selected at a time.
-- A scene holds at most 5,000 nodes. The force layout runs in Rust and settles that many in about five seconds; past
-  a couple of thousand, the tree, circle or grid layout is quicker still.
+- A scene holds at most 10,000 nodes. The force layout runs in Rust, loads large scenes in slices so the window stays
+  responsive, and settles 10,000 nodes in a few seconds; past a few thousand, the tree, circle or grid layout is
+  quicker still.
 - Text search scans every node's properties and doesn't use full-text indexes, so it will be slow on large databases.
 - Petal needs Neo4j 5 or later.
 - The MCP server answers each request with JSON and has no event stream, so it doesn't send progress or

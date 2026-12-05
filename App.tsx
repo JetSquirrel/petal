@@ -10,7 +10,6 @@ import { setNativeBackend, type NativeBackend } from "nsh-graph";
 import * as graphNative from "nsh-graph/native";
 import { ConnectDialog } from "./components/ConnectDialog";
 import { Header } from "./components/Header";
-import { canSelectAll, fitSelection, selectAll } from "./store/graphSelection";
 import { Inspector } from "./components/Inspector";
 import { McpDialog } from "./components/McpDialog";
 import { Notebook } from "./components/Notebook";
@@ -129,8 +128,8 @@ function installMenu(store: AppStore) {
         submenu: [
           { label: "Lay out again", onSelect: () => store.graph.relayout() },
           { label: "Unpin all", onSelect: () => store.graph.unpinAll() },
-          { label: "Select all nodes", disabled: !hasNodes || !canSelectAll(store.graph), onSelect: () => selectAll(store.graph) },
-          { label: "Fit to the selection", onSelect: () => fitSelection(store.graph) },
+          { label: "Select all nodes", disabled: !hasNodes, onSelect: () => store.graph.selectAll() },
+          { label: "Fit to the selection", onSelect: () => store.graph.fitSelection() },
           { type: "separator" },
           { label: "Clear the scene", shortcut: "mod+shift+backspace", disabled: !hasNodes, onSelect: () => store.clearScene() },
         ],

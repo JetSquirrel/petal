@@ -7,7 +7,6 @@ import { isAvailable as desktopMenus, Menu, type MenuItem } from "nsh/desktop";
 import { GraphView, type HitTarget, type LayoutKind } from "nsh-graph";
 import type { DbNode, DbRel } from "../graph/model";
 import { useStore } from "../store/app";
-import { canSelectAll, fitSelection, selectAll, selectedIds } from "../store/graphSelection";
 import { sceneGraphData } from "../store/sceneGraph";
 import { SceneTable } from "./SceneTable";
 import { ScenesMenu } from "./ScenesMenu";
@@ -202,7 +201,7 @@ function contextItems(store: ReturnType<typeof useStore>, target: HitTarget<DbNo
   if (target.kind === "node") {
     const id = target.node.id;
     // A menu over one of several selected nodes acts on them all (nsh-graph kept them selected).
-    const ids = selectedIds(store.graph);
+    const ids = store.graph.selectedIds();
     if (ids.length > 1 && ids.includes(id)) {
       const pinned = ids.every((i) => store.graph.isPinned(i));
       const n = ids.length;
@@ -211,7 +210,7 @@ function contextItems(store: ReturnType<typeof useStore>, target: HitTarget<DbNo
         { label: `Focus on these ${n} nodes`, onSelect: () => store.dismissOthers(ids) },
         { type: "separator" },
         { label: pinned ? `Unpin ${n} nodes` : `Pin ${n} nodes`, onSelect: () => ids.forEach((i) => store.graph.setPinned(i, !pinned)) },
-        { label: "Fit to the selection", onSelect: () => fitSelection(store.graph) },
+        { label: "Fit to the selection", onSelect: () => store.graph.fitSelection() },
         { type: "separator" },
         { label: `Dismiss ${n} nodes`, onSelect: () => store.dismiss(ids) },
       ];
@@ -239,7 +238,7 @@ function contextItems(store: ReturnType<typeof useStore>, target: HitTarget<DbNo
   return [
     { label: "Fit to the scene", onSelect: () => store.graph.fit() },
     { label: "Lay out again", onSelect: () => store.graph.relayout() },
-    { label: "Select all nodes", disabled: !canSelectAll(store.graph), onSelect: () => selectAll(store.graph) },
+    { label: "Select all nodes", disabled: store.scene.nodes().size === 0, onSelect: () => store.graph.selectAll() },
     { label: "Unpin all", onSelect: () => store.graph.unpinAll() },
     { type: "separator" },
     { label: "Undo", disabled: !store.scene.canUndo(), onSelect: () => store.undo() },

@@ -16,7 +16,6 @@ import { TigerGraphSource } from "../graph/tigergraph";
 import { Neo4jSource } from "../graph/neo4j";
 import { mergeResults, type DbNode, type GraphResult } from "../graph/model";
 import { parsePhrase, phraseOf } from "../graph/phrase";
-import { selectedIds, selectionNodes } from "./graphSelection";
 import { createMcp } from "./mcp";
 import { createNotebook, NOTEBOOK_LIMIT, type FrameAuthor } from "./notebook";
 import { notebookFile, parseNotebookFile } from "./notebookFile";
@@ -68,8 +67,8 @@ const RECENT_KEY = "recent";
 /** Petal 0.2's one connection per driver, read once to carry it over. */
 const OLD_CONNECTION_KEY = "connection";
 const CONNECTIONS_KEY = "connections";
-/** The most nodes a scene holds (Bloom's default is 10 000): nsh-graph's Rust layout settles 5 000 in about 5 s. */
-export const SCENE_LIMIT = 5000;
+/** The most nodes a scene holds (Bloom's default): nsh-graph 0.4 loads large scenes in slices and settles 13 000 nodes in ~4 s. */
+export const SCENE_LIMIT = 10_000;
 
 const DEFAULT_SETTINGS: Settings = { limit: 100, layout: "force", labelMode: "auto", edgeLabels: false, mode: "explore", table: false };
 
@@ -411,7 +410,7 @@ export function createAppStore(options: AppStoreOptions = {}) {
     ready: () => connection() === "ready",
     parse: (text) => parsePhrase(text, schema(), source().language),
     limit: () => settings().limit,
-    scene: () => ({ nodes: [...scene.nodes().values()], rels: [...scene.rels().values()], selected: selectedIds(graph) }),
+    scene: () => ({ nodes: [...scene.nodes().values()], rels: [...scene.rels().values()], selected: graph.selectedIds() }),
     show: (result) => showResult(result, "assistant"),
     notebook: async (text) => {
       notify("Assistant: added a frame to the notebook.");
@@ -604,7 +603,7 @@ export function createAppStore(options: AppStoreOptions = {}) {
     const sel = graph.selection();
     if (!sel || sel.kind !== "node") return [];
     const out: DbNode[] = [];
-    for (const n of selectionNodes(sel)) {
+    for (const n of sel.nodes) {
       const d = scene.nodes().get(n.id);
       if (d) out.push(d);
     }

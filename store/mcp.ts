@@ -76,7 +76,7 @@ export function createMcp(host: ToolHost) {
       return settings().token;
     },
     name: "petal",
-    version: appInfo().version ?? "0.1.0",
+    version: appInfo().version ?? "0.2.0",
     instructions: INSTRUCTIONS,
     tools: toolDefinitions,
     call: async (name, args) => {
