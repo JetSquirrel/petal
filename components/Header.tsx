@@ -1,5 +1,5 @@
 /**
- * The top bar: the perspective toggle, Petal's mark, the mode (Explore or Notebook), the search field while
+ * The top bar: the perspective toggle, Petal's mark, the active workspace, the search field while
  * exploring, the assistant (MCP) button and the database button.
  */
 import { Text, View, windowSize } from "nsh";
@@ -11,7 +11,9 @@ import { shortcutText } from "./Scene";
 const MODES: SegmentOption<Mode>[] = [
   { value: "explore", label: "Explore", icon: "graph" },
   { value: "notebook", label: "Notebook", icon: "notebook" },
+  { value: "schema", label: "Schema", icon: "schema" },
 ];
+const COMPACT_MODES = MODES.map(({ value, label }) => ({ value, label }));
 
 export function Header() {
   const store = useStore();
@@ -26,7 +28,8 @@ export function Header() {
         icon="panel"
         label={store.panelOpen() ? "Hide the perspective" : "Show the perspective"}
         shortcut={shortcutText("B")}
-        selected={store.panelOpen()}
+        selected={store.settings().mode !== "schema" && store.panelOpen()}
+        disabled={store.settings().mode === "schema"}
         onPress={store.togglePerspective}
         testID="toggle-panel"
       />
@@ -36,7 +39,7 @@ export function Header() {
           <Text class="text-base font-semibold tracking-tight text-foreground">Petal</Text>
         </If>
       </View>
-      <Segmented label="Mode" value={store.settings().mode} options={MODES} onChange={(m) => store.setMode(m)} testID="mode" class="w-[196px]" />
+      <Segmented label="Workspace" value={store.settings().mode} options={wide() ? MODES : COMPACT_MODES} onChange={(m) => store.setMode(m)} testID="mode" class={wide() ? "w-[292px]" : "w-[216px]"} />
       <View class="flex-1 flex-row justify-center">
         <If when={store.settings().mode === "explore"}>
           <SearchBar class="max-w-[680px] flex-1" />

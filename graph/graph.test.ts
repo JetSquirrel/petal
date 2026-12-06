@@ -40,6 +40,15 @@ test("tokenizes quoted words as one", () => {
   expect(tokenize(`Person "Sparrow DB"  WORKS_AT`)).toEqual(["Person", "Sparrow DB", "WORKS_AT"]);
 });
 
+test("SPARQL phrases keep the exact case of RDF identifiers", () => {
+  const upper = "https://example.org/Person";
+  const lower = "https://example.org/person";
+  const rdfSchema: Schema = { labels: [{ name: upper }, { name: lower }], relTypes: [], patterns: [] };
+  expect(parsePhrase(upper, rdfSchema, "SPARQL")).toEqual({ kind: "pattern", nodes: [{ label: upper }], rels: [] });
+  expect(parsePhrase(lower, rdfSchema, "SPARQL")).toEqual({ kind: "pattern", nodes: [{ label: lower }], rels: [] });
+  expect(suggest("https://example.org/Pers", rdfSchema, [], "SPARQL").map((item) => item.phrase).slice(0, 2)).toEqual([upper, lower]);
+});
+
 test("reads labels, types and words, in any case", () => {
   expect(parsePhrase("person works_at company", schema)).toEqual({
     kind: "pattern",
@@ -264,7 +273,42 @@ test("reads the gateway's session cookie and graphd's address", () => {
 import { decodeHawDb, filterRows, hawCreateRels, hawExpand, hawName, hawSearch } from "./hawdb";
 import type { NativeResult } from "./encoded";
 import { collectGraph as tigerCollect, interpretText, readSchema, resultTable, splitVertexId, tigerBase, tigerName, tigerPattern, toRel } from "./tigergraph";
-import { PUPPY_TEXT_SCAN, puppyAmong, puppyExpand, puppyNeighborhood, puppySearch, schemaPatterns } from "./puppygraph";
+import { PuppyGraphSource, PUPPY_TEXT_SCAN, puppyAmong, puppyExpand, puppyNeighborhood, puppySearch, schemaPatterns } from "./puppygraph";
+
+test("PuppyGraph hydrates Bolt references and uses graph IDs with name-ordered columns", async () => {
+  const str = (value: string) => ({ type: "String", value });
+  const node = (id: string, graphId: string) => ({ type: "Node", id, labels: ["person"], properties: { _id: str(graphId) } });
+  const edge = { type: "Relationship", id: "11", start: "5", end: "6", relType: "knows", properties: { _id: str("knows[e1]") } };
+  const result = (columns: string[], rows: unknown[][]) => JSON.stringify({ columns, rows });
+  const source = await PuppyGraphSource.connect({ url: "localhost", user: "puppygraph", password: "test" }, {
+    connect: async () => {},
+    close() {},
+    dispose() {},
+    async query(statement, parameters) {
+      if (statement.includes("properties(item)") && statement.startsWith("MATCH (item)")) {
+        expect(JSON.parse(parameters).ids).toEqual(["person[v1]", "person[v2]"]);
+        return result(["element", "props"], [
+          [str("person[v1]"), { type: "Map", value: { name: str("Ada") } }],
+          [str("person[v2]"), { type: "Map", value: { name: str("Grace") } }],
+        ]);
+      }
+      if (statement.includes("properties(item)")) return result(["element", "props"], [[str("knows[e1]"), { type: "Map", value: {} }]]);
+      if (statement.includes("AS count")) {
+        expect(JSON.parse(parameters).id).toBe("person[v1]");
+        return result(["count", "type"], statement.startsWith("MATCH (n)-[") ? [[{ type: "Integer", value: "1" }, str("knows")]] : []);
+      }
+      return result(["n0", "n1", "r0"], [[node("5", "person[v1]"), node("6", "person[v2]"), edge]]);
+    },
+  });
+  try {
+    const found = await source.search({ kind: "pattern", nodes: [{ label: "person", text: "ada" }, { label: "person" }], rels: [{ type: "knows", direction: "out" }] }, 5);
+    expect(found.nodes.map((n) => [n.id, n.properties.name])).toEqual([["person[v1]", str("Ada")], ["person[v2]", str("Grace")]]);
+    expect(found.rels.map((r) => [r.id, r.start, r.end])).toEqual([["knows[e1]", "person[v1]", "person[v2]"]]);
+    expect(await source.neighborhood("person[v1]")).toEqual([{ type: "knows", direction: "out", count: 1 }]);
+  } finally {
+    source.close();
+  }
+});
 
 test("builds HawDB's Cypher subset: columns for paths, plain names, text filtered by Petal", () => {
   const st = hawSearch(parsePhrase("Company WORKS_AT Person Inês", schema)!, 50, schema);

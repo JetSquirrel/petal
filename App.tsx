@@ -1,10 +1,10 @@
 /**
- * Petal: explore a graph database (Neo4j, NebulaGraph, HawDB), one connection at a time.
+ * Petal: a graph database IDE with Explore, Notebook, and Schema workspaces.
  *
  * The shell composes the header, the perspective panel, the scene and the inspector; the state and the
  * work live in `store/`, the database access in `graph/`, the styled controls in `ui/`.
  */
-import { effect, mount, View, windowSize } from "nsh";
+import { effect, mount, signal, View, windowSize } from "nsh";
 import { isAvailable as desktop, Menu } from "nsh/desktop";
 import { setNativeBackend, type NativeBackend } from "nsh-graph";
 import * as graphNative from "nsh-graph/native";
@@ -13,8 +13,9 @@ import { Header } from "./components/Header";
 import { Inspector } from "./components/Inspector";
 import { McpDialog } from "./components/McpDialog";
 import { Notebook } from "./components/Notebook";
-import { PerspectivePanel } from "./components/PerspectivePanel";
+import { PerspectivePanel, type SidebarTab } from "./components/PerspectivePanel";
 import { Scene } from "./components/Scene";
+import { SchemaWorkspace } from "./components/SchemaWorkspace";
 import { focusSearch } from "./components/SearchBar";
 import { AppContext, createAppStore, type AppStore } from "./store/app";
 
@@ -24,23 +25,24 @@ setNativeBackend(graphNative as unknown as NativeBackend);
 
 function App() {
   const store = createAppStore();
+  const sidebarTab = signal<SidebarTab>("overview");
   store.start();
   if (desktop) installMenu(store);
 
   const width = () => windowSize().width;
   const selection = () => store.selectedNode() !== null || store.selectedRel() !== null;
-  const notebook = () => store.settings().mode === "notebook";
+  const mode = () => store.settings().mode;
 
   return (
     <AppContext.Provider value={store}>
       <View class="flex-1 bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
         <Header />
         <View class="relative flex-1 flex-row">
-          <If when={store.panelOpen()}>
-            <PerspectivePanel floating={!store.perspectiveDocked()} />
+          <If when={mode() !== "schema" && store.panelOpen()}>
+            <PerspectivePanel floating={!store.perspectiveDocked()} tab={sidebarTab()} onTabChange={sidebarTab.set} />
           </If>
-          {/* The scene stays mounted under the notebook, so its layout is where it was when you come back. */}
-          <View class={`relative flex-1 flex-row ${notebook() ? "hidden" : ""}`}>
+          {/* The scene stays mounted so its layout survives workspace switches. */}
+          <View class={`relative flex-1 flex-row ${mode() === "explore" ? "" : "hidden"}`}>
             <Scene />
             <If when={selection()}>
               <If
@@ -55,8 +57,11 @@ function App() {
               </If>
             </If>
           </View>
-          <If when={notebook()}>
+          <If when={mode() === "notebook"}>
             <Notebook />
+          </If>
+          <If when={mode() === "schema"}>
+            <SchemaWorkspace />
           </If>
         </View>
       </View>
@@ -104,6 +109,7 @@ function installMenu(store: AppStore) {
         submenu: [
           { label: "Explore", shortcut: "mod+1", checked: settings.mode === "explore", onSelect: () => store.setMode("explore") },
           { label: "Notebook", shortcut: "mod+2", checked: settings.mode === "notebook", onSelect: () => store.setMode("notebook") },
+          { label: "Schema", shortcut: "mod+3", checked: settings.mode === "schema", onSelect: () => store.setMode("schema") },
           { type: "separator" },
           {
             label: "Search",

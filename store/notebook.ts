@@ -6,7 +6,7 @@
  * What was run is remembered per database (the frames' text, not their results), so the notebook comes back
  * when Petal connects to the same database again.
  */
-import { signal, Storage } from "nsh";
+import { computed, signal, Storage } from "nsh";
 import { mergeResults, valueText, type GraphResult, type Table, type Value } from "../graph/model";
 import { parsePhrase } from "../graph/phrase";
 import type { NotebookCell } from "./notebookFile";
@@ -30,6 +30,23 @@ export interface Frame {
   view: FrameView;
   collapsed: boolean;
   by: FrameAuthor;
+  /** The query tab that ran this frame. Every frame also appears in All runs. */
+  tabId?: number;
+}
+
+interface SavedQuery {
+  text: string;
+  by?: FrameAuthor;
+  at?: number;
+}
+
+function readQueries(raw: string | null): SavedQuery[] {
+  try {
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.filter((entry) => typeof entry?.text === "string" && entry.text.trim()) : [];
+  } catch {
+    return [];
+  }
 }
 
 /** The most frames a notebook keeps; older ones drop off the end. */
@@ -37,6 +54,7 @@ export const NOTEBOOK_LIMIT = 50;
 /** Relationships among a result's nodes are looked up for results up to this size. */
 const AMONG_LIMIT = 1000;
 const KEY_PREFIX = "notebook:";
+const HISTORY_PREFIX = "query-history:";
 
 export interface NotebookDeps {
   source: () => GraphSource;
@@ -49,10 +67,43 @@ export interface NotebookDeps {
 
 export function createNotebook(deps: NotebookDeps) {
   const frames = signal<Frame[]>([]);
-  /** The editor's text at the top of the notebook. */
+  const history = signal<(SavedQuery & { id: number })[]>([]);
+  /** The draft in the notebook's All runs view. */
   const draft = signal("");
+  const tabs = signal<{ id: number; draft: string }[]>([]);
+  const activeTab = signal<number | null>(null);
+  const activeDraft = computed(() => tabs().find((tab) => tab.id === activeTab())?.draft ?? draft());
+  const visibleFrames = computed(() => {
+    const id = activeTab();
+    return id === null ? frames() : frames().filter((frame) => frame.tabId === id);
+  });
   let nextId = 1;
+  let nextTabId = 1;
+  let nextHistoryId = 1;
+  let loadId = 0;
+  let loadingHistory = false;
   let storageKey: string | null = null;
+  let historyKey: string | null = null;
+
+  function addTab(text = "") {
+    const id = nextTabId++;
+    tabs.update((list) => [...list, { id, draft: text }]);
+    activeTab.set(id);
+  }
+
+  function closeTab(id: number) {
+    const list = tabs();
+    const index = list.findIndex((tab) => tab.id === id);
+    if (index < 0) return;
+    if (activeTab() === id) activeTab.set(list[index + 1]?.id ?? list[index - 1]?.id ?? null);
+    tabs.set(list.filter((tab) => tab.id !== id));
+  }
+
+  function editDraft(text: string) {
+    const id = activeTab();
+    if (id === null) draft.set(text);
+    else tabs.update((list) => list.map((tab) => tab.id === id ? { ...tab, draft: text } : tab));
+  }
 
   const save = () => {
     if (!storageKey) return;
@@ -60,25 +111,41 @@ export function createNotebook(deps: NotebookDeps) {
     Storage.setItem(storageKey, JSON.stringify(kept)).catch(() => {});
   };
 
+  function saveHistory() {
+    if (!historyKey || loadingHistory) return;
+    Storage.setItem(historyKey, JSON.stringify(history().map(({ text, at }) => ({ text, at })))).catch(() => {});
+  }
+
+  function recordQuery(text: string) {
+    const entry = { id: nextHistoryId++, text, at: Date.now() };
+    history.update((list) => [entry, ...list].slice(0, NOTEBOOK_LIMIT));
+    saveHistory();
+  }
+
   const patch = (id: number, change: Partial<Frame>) => frames.update((list) => list.map((f) => (f.id === id ? { ...f, ...change } : f)));
 
   /** Loads the frames remembered for a database (`source.key`), not run yet. */
   async function load(key: string) {
+    const version = ++loadId;
     storageKey = KEY_PREFIX + key;
+    historyKey = HISTORY_PREFIX + key;
+    loadingHistory = true;
     frames.set([]);
-    try {
-      const raw = await Storage.getItem(storageKey);
-      if (storageKey !== KEY_PREFIX + key || !raw) return;
-      const kept = JSON.parse(raw) as { text: string; by?: FrameAuthor }[];
-      frames.set(
-        kept
-          .filter((k) => typeof k.text === "string" && k.text.trim())
-          .slice(0, NOTEBOOK_LIMIT)
-          .map((k) => ({ id: nextId++, text: k.text, status: "idle", view: "graph", collapsed: true, by: k.by === "assistant" ? "assistant" : "you" })),
-      );
-    } catch {
-      // a damaged entry starts an empty notebook
+    history.set([]);
+    const [rawFrames, rawHistory] = await Promise.all([
+      Storage.getItem(storageKey).catch(() => null),
+      Storage.getItem(historyKey).catch(() => null),
+    ]);
+    if (version !== loadId) return;
+    const kept = readQueries(rawFrames).slice(0, NOTEBOOK_LIMIT);
+    if (!frames().length) {
+      frames.set(kept.map((k) => ({ id: nextId++, text: k.text, status: "idle", view: "graph", collapsed: true, by: k.by === "assistant" ? "assistant" : "you" })));
     }
+    const pending = history();
+    const records = (rawHistory === null ? kept : readQueries(rawHistory)).slice(0, NOTEBOOK_LIMIT - pending.length);
+    history.set([...pending, ...records.map(({ text, at }) => ({ id: nextHistoryId++, text, at: typeof at === "number" && Number.isFinite(at) ? at : undefined }))]);
+    loadingHistory = false;
+    if (pending.length || (rawHistory === null && records.length)) saveHistory();
   }
 
   /** Runs `text` against the source: a query in its language, or a search phrase. */
@@ -108,6 +175,7 @@ export function createNotebook(deps: NotebookDeps) {
     const frame = frames().find((f) => f.id === id);
     if (!frame) return;
     const from = deps.source();
+    recordQuery(frame.text);
     patch(id, { status: "running", error: undefined, collapsed: false });
     try {
       const { result, ms } = await execute(frame.text);
@@ -122,22 +190,22 @@ export function createNotebook(deps: NotebookDeps) {
   }
 
   /** Adds a frame for `text` at the top and runs it; resolves with the frame once it finished. */
-  async function run(text: string, by: FrameAuthor = "you"): Promise<Frame | undefined> {
+  async function run(text: string, by: FrameAuthor = "you", tabId?: number): Promise<Frame | undefined> {
     const t = text.trim();
     if (!t) return undefined;
     const id = nextId++;
-    frames.update((list) => [{ id, text: t, status: "running" as const, view: "graph" as const, collapsed: false, by }, ...list].slice(0, NOTEBOOK_LIMIT));
+    frames.update((list) => [{ id, text: t, status: "running" as const, view: "graph" as const, collapsed: false, by, tabId }, ...list].slice(0, NOTEBOOK_LIMIT));
     save();
     await runFrame(id);
     return frames().find((f) => f.id === id);
   }
 
-  /** Runs the editor's text, and empties the editor. */
-  function runDraft() {
-    const t = draft().trim();
-    if (!t) return;
-    draft.set("");
-    void run(t);
+  /** Runs in the current tab. All runs clears its composer, while query tabs keep their text. */
+  function runDraft(text = activeDraft()) {
+    if (!text.trim()) return;
+    const id = activeTab();
+    editDraft(id === null ? "" : text);
+    void run(text, "you", id ?? undefined);
   }
 
   /** Runs a frame again, with new text when it was edited. */
@@ -167,13 +235,17 @@ export function createNotebook(deps: NotebookDeps) {
     frames.set(
       list.slice(0, NOTEBOOK_LIMIT).map((c) => ({ id: nextId++, text: c.text, status: "idle" as const, view: c.view, collapsed: true, by: c.by })),
     );
+    activeTab.set(null);
     save();
   }
 
   const setView = (id: number, view: FrameView) => patch(id, { view });
   const toggleCollapsed = (id: number) => frames.update((list) => list.map((f) => (f.id === id ? { ...f, collapsed: !f.collapsed } : f)));
 
-  return { frames, draft, load, run, runDraft, rerun, close, clear, cells, open, setView, toggleCollapsed };
+  return {
+    frames, visibleFrames, history, recordQuery, tabs, activeTab, activeDraft, addTab, closeTab, editDraft,
+    load, run, runDraft, rerun, close, clear, cells, open, setView, toggleCollapsed,
+  };
 }
 
 export type Notebook = ReturnType<typeof createNotebook>;

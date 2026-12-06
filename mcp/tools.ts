@@ -7,6 +7,7 @@
  * That check reads keywords: it keeps an assistant from changing data by mistake, not a determined one.
  */
 import type { DbNode, DbRel, GraphResult } from "../graph/model";
+import { sparqlForm } from "../graph/sparql";
 import type { Direction, GraphSource, Schema, SearchSpec } from "../graph/source";
 import { plainValue, tableRecords, type Frame } from "../store/notebook";
 import type { ToolDefinition, ToolResult } from "./protocol";
@@ -293,6 +294,10 @@ const READ_PROCEDURES = /^(db\.(labels|relationshipTypes|propertyKeys|schema\.\w
 
 /** What makes a statement look like it writes ("uses DELETE"), or null when it looks like it only reads. */
 export function looksLikeWrite(statement: string, language: string | null): string | null {
+  if (language === "SPARQL") {
+    const form = sparqlForm(statement);
+    return /^(select|ask|construct|describe)$/.test(form) ? null : "is outside the SPARQL query forms";
+  }
   const c = code(statement, language);
   if (language === "Gremlin") {
     const m = GREMLIN_WRITES.exec(c);

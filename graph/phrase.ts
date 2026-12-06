@@ -14,12 +14,14 @@
 import { looksLikeCypher, orient } from "./cypher";
 import { looksLikeGremlin } from "./gremlin";
 import { looksLikeNgql } from "./nebula";
+import { looksLikeSparql } from "./sparql";
 import type { NodeStep, QueryLanguage, Schema, SearchSpec } from "./source";
 
 /** Whether text reads as a statement of the language (Cypher when the source runs none, to say it can't). */
 export function looksLikeQuery(text: string, language: QueryLanguage): boolean {
   if (language === "nGQL") return looksLikeNgql(text);
   if (language === "Gremlin") return looksLikeGremlin(text);
+  if (language === "SPARQL") return looksLikeSparql(text);
   return looksLikeCypher(text);
 }
 
@@ -51,9 +53,10 @@ export function tokenize(input: string): string[] {
   return out;
 }
 
-function finder(names: string[]) {
-  const byLower = new Map(names.map((n) => [n.toLowerCase(), n]));
-  return (token: string) => byLower.get(token.toLowerCase());
+function finder(names: string[], language: QueryLanguage) {
+  const key = (name: string) => language === "SPARQL" ? name : name.toLowerCase();
+  const byName = new Map(names.map((name) => [key(name), name]));
+  return (token: string) => byName.get(key(token));
 }
 
 /** The phrase read as a search, or null when there is nothing to search for. */
@@ -61,8 +64,8 @@ export function parsePhrase(input: string, schema: Schema, language: QueryLangua
   const text = input.trim();
   if (!text) return null;
   if (looksLikeQuery(text, language)) return { kind: "raw", statement: text };
-  const label = finder(schema.labels.map((l) => l.name));
-  const type = finder(schema.relTypes.map((t) => t.name));
+  const label = finder(schema.labels.map((l) => l.name), language);
+  const type = finder(schema.relTypes.map((t) => t.name), language);
   const nodes: NodeStep[] = [];
   const rels: { type?: string }[] = [];
   let last: "node" | "rel" | null = null;
@@ -120,7 +123,7 @@ export function describe(spec: SearchSpec, schema: Schema, language: QueryLangua
     if (n.text) parts.push({ text: n.label ? `“${n.text}”` : `any node with “${n.text}”`, role: "text" });
     if (i < spec.nodes.length - 1) {
       const t = spec.rels[i]?.type;
-      const d = orient(schema, n.label, t, spec.nodes[i + 1].label);
+      const d = spec.rels[i]?.direction ?? orient(schema, n.label, t, spec.nodes[i + 1].label);
       parts.push({ text: d === "in" ? "←" : d === "out" ? "→" : "—", role: "arrow" });
       parts.push({ text: t ?? "any relationship", role: t ? "type" : "hint" });
       parts.push({ text: d === "in" ? "—" : d === "out" ? "→" : "—", role: "arrow" });
@@ -141,7 +144,8 @@ export function suggest(input: string, schema: Schema, recent: string[], languag
   const seen = new Set<string>();
   const add = (kind: Suggestion["kind"], phrase: string, spec: SearchSpec | null) => {
     if (!spec || out.length >= MAX) return;
-    const key = phraseOf(spec).toLowerCase();
+    const canonical = phraseOf(spec);
+    const key = language === "SPARQL" ? canonical : canonical.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
     out.push({ id: `${kind}-${out.length}`, kind, phrase, spec, parts: describe(spec, schema, language) });

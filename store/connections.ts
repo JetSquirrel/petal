@@ -9,6 +9,7 @@ import type { Neo4jConnection } from "../graph/neo4j";
 import type { NeptuneConnection } from "../graph/neptune";
 import type { PuppyGraphConnection } from "../graph/puppygraph";
 import type { TigerGraphConnection } from "../graph/tigergraph";
+import type { SparqlConnection } from "../graph/sparql";
 
 /** A database to open, by driver, with what it needs to sign in. */
 export type ConnectionForm =
@@ -19,6 +20,7 @@ export type ConnectionForm =
   | ({ kind: "neptune" } & NeptuneConnection)
   | ({ kind: "nebula" } & NebulaConnection)
   | ({ kind: "gremlin" } & GremlinConnection)
+  | ({ kind: "sparql" } & SparqlConnection)
   | { kind: "hawdb"; path: string; loadDemo: boolean };
 
 export type DriverKind = ConnectionForm["kind"];
@@ -52,6 +54,8 @@ export function defaultSettings(kind: DriverKind, hawDbPath = ""): ConnectionSet
       return { kind, gateway: "http://localhost:8080", graphd: "graphd:9669", user: "root", space: "" };
     case "gremlin":
       return { kind, url: "ws://localhost:8182/gremlin", user: "", traversal: "g" };
+    case "sparql":
+      return { kind, url: "", user: "" };
     case "hawdb":
       return { kind, path: hawDbPath };
   }
@@ -74,6 +78,8 @@ export function tidy(s: ConnectionSettings): ConnectionSettings {
       return { kind: s.kind, gateway: s.gateway.trim(), graphd: s.graphd.trim(), user: s.user, space: s.space.trim() };
     case "gremlin":
       return { kind: s.kind, url: s.url.trim(), user: s.user, traversal: s.traversal.trim() || "g" };
+    case "sparql":
+      return { kind: s.kind, url: s.url.trim(), user: s.user };
     case "hawdb":
       return { kind: s.kind, path: s.path.trim() };
   }
@@ -93,6 +99,8 @@ export function addressOf(s: ConnectionSettings): string {
     case "gremlin":
     case "puppygraph":
       return host(s.url);
+    case "sparql":
+      return s.url.replace(/^https?:\/\//i, "").split(/[?#]/, 1)[0];
     case "tigergraph":
       return s.graph ? `${host(s.url)}/${s.graph}` : host(s.url);
     case "neptune": {

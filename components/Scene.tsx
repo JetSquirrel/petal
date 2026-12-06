@@ -184,7 +184,7 @@ function EmptyScene() {
           </View>
           <If when={store.source().kind === "demo"}>
             <Text class="text-center text-xs text-muted-foreground">
-              This is Petal's demo graph, a fictional open-source ecosystem. Connect to your own Neo4j, NebulaGraph or HawDB database from the top right.
+              This is Petal's demo graph, a fictional open-source ecosystem. Use the connection menu to open your own database.
             </Text>
           </If>
         </If>

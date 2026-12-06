@@ -69,9 +69,11 @@ export class DemoSource implements GraphSource {
       for (const n of this.nodes.values()) for (const l of n.labels) labels.set(l, (labels.get(l) ?? 0) + 1);
       for (const r of this.rels) {
         types.set(r.type, (types.get(r.type) ?? 0) + 1);
-        const from = this.nodes.get(r.start)!.labels[0];
-        const to = this.nodes.get(r.end)!.labels[0];
-        patterns.set(`${from}|${r.type}|${to}`, { from, type: r.type, to });
+        for (const from of this.nodes.get(r.start)!.labels) {
+          for (const to of this.nodes.get(r.end)!.labels) {
+            patterns.set(JSON.stringify([from, r.type, to]), { from, type: r.type, to });
+          }
+        }
       }
       const sorted = (m: Map<string, number>) =>
         [...m].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
@@ -99,7 +101,7 @@ export class DemoSource implements GraphSource {
       .map((n) => ({ nodes: [n], rels: [] }));
     for (let i = 1; i < spec.nodes.length; i++) {
       const type = spec.rels[i - 1]?.type;
-      const direction = orient(schema, spec.nodes[i - 1].label, type, spec.nodes[i].label);
+      const direction = spec.rels[i - 1]?.direction ?? orient(schema, spec.nodes[i - 1].label, type, spec.nodes[i].label);
       const next: typeof paths = [];
       for (const p of paths) {
         const last = p.nodes[p.nodes.length - 1];

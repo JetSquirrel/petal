@@ -3,8 +3,8 @@
  * newest first. A frame shows its result as a graph, a table or the raw rows, says how long it took, and can
  * run again, be edited, bring its result into the scene, fold, or close. Ctrl/⌘ + Enter runs.
  */
-import { colorScheme, computed, keymap, Scroll, signal, Text, View } from "nsh";
-import { DataTable, Editor, type EditorDecoration, type EditorRef, type EditorToken } from "nsh/base";
+import { colorScheme, computed, effect, keymap, Scroll, signal, Text, View, type ViewRef } from "nsh";
+import { DataTable, Editor, Tab, Tabs, type EditorDecoration, type EditorRef, type EditorToken } from "nsh/base";
 import { createGraphController, GraphView } from "nsh-graph";
 import { nodeCaption, valueKind, valueText, type DbNode, type DbRel } from "../graph/model";
 import { completionsAt, lineStarts, positionOf, tokenizeQuery, type TokenKind } from "../graph/queryLang";
@@ -13,7 +13,7 @@ import { useStore } from "../store/app";
 import { cellText, frameSummary, frameTable, tableRecords, type Frame, type FrameView } from "../store/notebook";
 import { paletteColor } from "../store/perspective";
 import { sceneGraphData } from "../store/sceneGraph";
-import { Badge, Button, Icon, IconButton, Segmented, Spinner, Surface } from "../ui";
+import { Badge, Button, Icon, IconButton, Spinner, Surface } from "../ui";
 import { Notice } from "./Scene";
 
 const VIEWS: { value: FrameView; label: string; icon: "graph" | "table" | "code" }[] = [
@@ -104,7 +104,7 @@ function QueryCode(props: {
   const language = () => store.source().language;
   const decorations = computed(() => highlight(props.value, language(), store.schema()));
   let editor: EditorRef | undefined;
-  const triggers = () => (language() === "Gremlin" ? ["."] : language() ? [":", "."] : []);
+  const triggers = () => (language() === "Gremlin" ? ["."] : language() === "SPARQL" ? ["<"] : language() ? [":", "."] : []);
   return (
     <Editor
       ref={(r) => (editor = r)}
@@ -144,42 +144,75 @@ const PROMPT = { fontSize: 13, lineHeight: 20 };
 
 const runKeys = (e: { key: string; modifiers: { control: boolean; platform: boolean } }) => e.key === "Enter" && (e.modifiers.control || e.modifiers.platform);
 
+const TAB_STYLE = "shrink-0 flex-row items-center justify-center gap-1.5 px-2.5 hover:bg-accent/60 focus-visible:ring-2 ring-ring transition-colors";
+
 export function Notebook() {
   const store = useStore();
   const nb = store.notebook;
   return (
-    <View class="relative flex-1 bg-background" testID="notebook">
+    <View class="relative min-w-0 flex-1 bg-background" testID="notebook">
+      <NotebookTabs />
       <Scroll class="flex-1">
-        <View class="w-full max-w-[1120px] gap-3 self-center p-4">
+        <View class="w-full max-w-[1280px] gap-3 self-center px-4 pb-4 pt-3" role="tabpanel">
           <QueryEditor />
-          <View class="flex-row justify-end gap-1">
-            <Button size="sm" variant="ghost" icon="folder" label="Open…" onPress={() => store.openNotebook()} testID="notebook-open" />
-            <Button
-              size="sm"
-              variant="ghost"
-              icon="download"
-              label="Save"
-              disabled={nb.frames().length === 0}
-              onPress={() => store.saveNotebook()}
-              testID="notebook-save"
-            />
+          <View class="h-8 flex-row items-center justify-between border-b border-border">
+            <Text class="text-sm font-semibold text-foreground">Results</Text>
+            <If when={nb.activeTab() === null && nb.frames().length > 1}>
+              <Button size="sm" variant="ghost" icon="trash" label="Clear results" onPress={() => nb.clear()} testID="notebook-clear" />
+            </If>
           </View>
-          <If when={nb.frames().length === 0}>
+          <If when={nb.visibleFrames().length === 0}>
             <EmptyNotebook />
           </If>
-          <Each of={nb.frames()} key={(f) => f.id}>
+          <Each of={nb.visibleFrames()} key={(f) => f.id}>
             {(f, i) => <FrameCard frame={f()} index={i()} />}
           </Each>
-          <If when={nb.frames().length > 1}>
-            <View class="items-center pb-2">
-              <Button size="sm" variant="ghost" icon="trash" label="Clear the notebook" onPress={() => nb.clear()} testID="notebook-clear" />
-            </View>
-          </If>
         </View>
       </Scroll>
-      <View class="absolute left-0 right-0 top-3 items-center" style={{ pointerEvents: "box-none" }}>
+      <View class="absolute left-0 right-0 top-12 items-center" style={{ pointerEvents: "box-none" }}>
         <Notice />
       </View>
+    </View>
+  );
+}
+
+function NotebookTabs() {
+  const store = useStore();
+  const nb = store.notebook;
+  return (
+    <View class="h-10 flex-row items-center border-b border-border bg-muted/40 px-2">
+      <Scroll horizontal scrollbar={false} class="min-w-0 flex-1">
+        <Tabs orientation="horizontal" accessibilityLabel="Notebook tabs" class="flex-row items-center" indicatorClass="bottom-0 h-0.5 bg-primary">
+          <Tab selected={nb.activeTab() === null} onPress={() => nb.activeTab.set(null)} class={`h-9 ${TAB_STYLE}`} testID="notebook-history">
+            <Icon name="clock" size={14} tone={nb.activeTab() === null ? "primary" : "muted-foreground"} />
+            <Text class={`text-sm font-medium ${nb.activeTab() === null ? "text-primary" : "text-muted-foreground"}`}>All runs</Text>
+          </Tab>
+          <Each of={nb.tabs()} key={(tab) => tab.id}>
+            {(tab) => <NotebookQueryTab id={tab().id} />}
+          </Each>
+        </Tabs>
+      </Scroll>
+      <IconButton size="sm" icon="plus" label="New query tab" onPress={() => nb.addTab()} testID="notebook-tab-new" />
+      <View class="mx-1 h-4 w-px bg-border" />
+      <IconButton size="sm" icon="folder" label="Open notebook…" onPress={() => store.openNotebook()} testID="notebook-open" />
+      <IconButton size="sm" icon="download" label="Save notebook" disabled={nb.frames().length === 0} onPress={() => store.saveNotebook()} testID="notebook-save" />
+    </View>
+  );
+}
+
+function NotebookQueryTab(props: { id: number }) {
+  const nb = useStore().notebook;
+  const selected = () => nb.activeTab() === props.id;
+  const ref = signal<ViewRef | null>(null);
+  effect(() => {
+    if (selected()) ref()?.reveal({ horizontal: "nearest", animated: false });
+  });
+  return (
+    <View ref={(view) => ref.set(view)} class="shrink-0 flex-row items-center">
+      <Tab selected={selected()} onPress={() => nb.activeTab.set(props.id)} class={`h-9 ${TAB_STYLE}`} testID={`notebook-tab-${props.id}`}>
+        <Text class={`text-sm font-medium ${selected() ? "text-primary" : "text-muted-foreground"}`}>Query {props.id}</Text>
+      </Tab>
+      <IconButton size="sm" icon="x" tone="muted-foreground" label={`Close Query ${props.id}`} onPress={() => nb.closeTab(props.id)} testID={`notebook-tab-close-${props.id}`} />
     </View>
   );
 }
@@ -188,62 +221,60 @@ function QueryEditor() {
   const store = useStore();
   const nb = store.notebook;
   const language = () => store.source().language;
-  const hint = () => (language() ? `A ${language()} query or a search phrase` : "A search phrase: a label, a pattern, or words");
+  const hint = () => (language() ? `Enter a ${language()} query or a search phrase` : "Search for a label, a pattern, or words");
   return (
-    <Surface flat class={`flex-row gap-2 p-2 ${nb.draft().includes("\n") ? "items-start" : "items-center"}`} testID="notebook-editor">
-      <Text class="pl-1 font-mono text-muted-foreground" style={PROMPT}>petal$</Text>
+    <View class="overflow-hidden rounded-lg border border-border bg-card" testID="notebook-editor">
+      <View class="flex-row items-center gap-2 border-b border-border bg-muted/30 px-3 py-1.5">
+        <Icon name="code" size={14} tone="muted-foreground" />
+        <Text class="flex-1 text-xs font-medium text-muted-foreground">{language() ?? "Search phrase"}</Text>
+        <Text class="text-xs text-muted-foreground">{keymap.label("mod+enter")}</Text>
+        <Button size="sm" variant="primary" icon="play" label="Run" disabled={!nb.activeDraft().trim()} onPress={() => nb.runDraft()} testID="notebook-run" />
+      </View>
       <View
-        class="flex-1"
+        class="px-3 py-2"
         captureKeys={["mod+enter"]}
         onKeyDown={(e) => {
           if (runKeys(e)) nb.runDraft();
         }}
       >
         <QueryCode
-          value={nb.draft()}
-          onChange={(v) => nb.draft.set(v)}
+          value={nb.activeDraft()}
+          onChange={nb.editDraft}
           placeholder={hint()}
-          lineNumbers={nb.draft().includes("\n")}
-          maxRows={14}
+          lineNumbers={nb.activeDraft().includes("\n")}
+          minRows={3}
+          maxRows={12}
           accessibilityLabel="Query"
           testID="notebook-input"
           class="flex-1"
         />
       </View>
-      <IconButton
-        icon="play"
-        label="Run"
-        shortcut={keymap.label("mod+enter")}
-        disabled={!nb.draft().trim()}
-        onPress={() => nb.runDraft()}
-        testID="notebook-run"
-      />
-    </Surface>
+    </View>
   );
 }
 
 function EmptyNotebook() {
   const store = useStore();
+  const nb = store.notebook;
   const examples = computed(() => {
     const s = store.schema();
     const out: string[] = [];
     if (store.source().language === "Cypher") out.push("MATCH (n) RETURN labels(n) AS label, count(*) AS nodes ORDER BY nodes DESC");
+    if (store.source().language === "SPARQL") out.push("SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 25");
     out.push(...s.labels.slice(0, 2).map((l) => l.name));
     for (const p of s.patterns.slice(0, 2)) out.push(`${p.from} ${p.type} ${p.to}`);
     return out;
   });
   return (
-    <View class="items-center gap-3 px-6 py-10" testID="notebook-empty">
-      <Icon name="notebook" size={28} tone="muted-foreground" />
-      <Text class="text-base font-semibold text-foreground">Run a query to start the notebook</Text>
-      <Text class="max-w-[520px] text-center text-sm text-muted-foreground">
-        {store.source().language
-          ? `Each ${store.source().language} query or search phrase you run is kept here with its result as a graph, a table and raw rows. Press ${keymap.label("mod+enter")} to run.`
-          : `Each search phrase you run is kept here with its result as a graph, a table and raw rows. Connect a database to run queries in its own language.`}
-      </Text>
+    <View class="items-center gap-3 px-6 py-9" testID="notebook-empty">
+      <Icon name="graph" size={24} tone="muted-foreground" />
+      <Text class="text-sm font-semibold text-foreground">No results yet</Text>
       <View class="flex-row flex-wrap justify-center gap-2">
         <Each of={examples()}>
-          {(text) => <Button size="sm" variant="outline" icon="play" label={text()} onPress={() => store.notebook.run(text())} testID={`notebook-example-${text()}`} />}
+          {(text) => <Button size="sm" variant="outline" icon="play" label={text()} onPress={() => {
+            if (nb.activeTab() === null) void nb.run(text());
+            else nb.runDraft(text());
+          }} testID={`notebook-example-${text()}`} />}
         </Each>
       </View>
     </View>
@@ -314,7 +345,8 @@ function FrameCard(props: { frame: Frame; index: number }) {
             onPress={() => nb.toggleCollapsed(f().id)}
             testID={tid("fold")}
           />
-          <IconButton size="sm" icon="x" label="Close the frame" onPress={() => nb.close(f().id)} testID={tid("close")} />
+          <View class="mx-0.5 h-4 w-px bg-border" />
+          <IconButton size="sm" icon="x" tone="muted-foreground" label="Close the frame" onPress={() => nb.close(f().id)} testID={tid("close")} />
         </View>
       </View>
       <If when={!f().collapsed}>
@@ -350,9 +382,23 @@ function FrameBody(props: { frame: Frame; tid: (part: string) => string }) {
         </View>
       </If>
       <If when={f().status === "done" && f().result !== undefined}>
-        <View class="flex-row items-center gap-3 px-3 py-2">
-          <Segmented label="Result view" value={f().view} options={VIEWS} onChange={(v) => store.notebook.setView(f().id, v)} testID={props.tid("view")} />
-          <Text class="flex-1 text-right text-xs text-muted-foreground tabular-nums" testID={props.tid("summary")}>
+        <View class="min-h-9 flex-row flex-wrap items-center justify-between gap-x-2 px-2">
+          <Tabs orientation="horizontal" accessibilityLabel="Result view" class="flex-row items-center" indicatorClass="bottom-0 h-0.5 bg-primary mx-2">
+            <Each of={VIEWS} key={(option) => option.value}>
+              {(option) => (
+                <Tab
+                  selected={f().view === option().value}
+                  onPress={() => store.notebook.setView(f().id, option().value)}
+                  class={`h-9 ${TAB_STYLE}`}
+                  testID={props.tid(`view-${option().value}`)}
+                >
+                  <Icon name={option().icon} size={14} tone={f().view === option().value ? "primary" : "muted-foreground"} />
+                  <Text class={`text-xs font-medium ${f().view === option().value ? "text-foreground" : "text-muted-foreground"}`}>{option().label}</Text>
+                </Tab>
+              )}
+            </Each>
+          </Tabs>
+          <Text class="py-1 pr-1 text-xs text-muted-foreground tabular-nums" testID={props.tid("summary")}>
             {frameSummary(f())}
           </Text>
         </View>

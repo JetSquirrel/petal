@@ -48,6 +48,7 @@ const PATHS = {
   bookmark: "M6 3 H18 V21 L12 16.5 L6 21 Z",
   download: "M12 4 V15 M7 10 L12 15 L17 10 M5 20 H19",
   folder: "M3 6 H9 L11 8 H21 V19 H3 Z",
+  schema: "M9 3 H15 V8 H9 Z M3 16 H9 V21 H3 Z M15 16 H21 V21 H15 Z M12 8 V12 M6 16 V12 H18 V16",
 } as const;
 
 export type IconName = keyof typeof PATHS;

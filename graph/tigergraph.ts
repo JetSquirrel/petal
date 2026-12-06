@@ -263,7 +263,9 @@ export function tigerPattern(spec: Extract<SearchSpec, { kind: "pattern" }>, lim
     }
     if (i < spec.nodes.length - 1) {
       const type = spec.rels[i]?.type;
-      const direction: Direction = type && read.edgeTypes.undirected.has(type) ? "both" : orient(read.schema, step.label, type, spec.nodes[i + 1].label);
+      const direction: Direction = type && read.edgeTypes.undirected.has(type)
+        ? "both"
+        : spec.rels[i]?.direction ?? orient(read.schema, step.label, type, spec.nodes[i + 1].label);
       const inner = `[r${i}${type ? ":" + tigerName(type) : ""}]`;
       pattern += direction === "out" ? `-${inner}->` : direction === "in" ? `<-${inner}-` : `-${inner}-`;
       columns.push(`r${i}`);
@@ -438,6 +440,13 @@ export class TigerGraphSource implements GraphSource {
     const results = json?.results ?? [];
     const graph = collectGraph(results, this.read.edgeTypes);
     for (const n of graph.nodes) this.vertices.set(n.id, n);
+    // An openCypher result can return an edge object with only scalar IDs for its vertices.
+    // The edge provides the vertex types needed to retrieve those endpoints unambiguously.
+    const present = new Set(graph.nodes.map((node) => node.id));
+    const missing = [...new Set(graph.rels.flatMap((rel) => [rel.start, rel.end]))].filter((id) => !present.has(id));
+    for (const node of await inParallel(missing, (id) => this.vertex(id))) {
+      if (node) graph.nodes.push(node);
+    }
     const table = resultTable(results);
     return { ...graph, rows: table.rows.length, table };
   }
