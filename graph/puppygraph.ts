@@ -3,7 +3,8 @@
  * over Bolt, through the same `BoltClient` as Memgraph.
  *
  * PuppyGraph's openCypher is a subset, and these statements keep to what its documentation lists:
- * - IDs are text such as `person[v1]` (the label and the ID column), read with `elementId()`;
+ * - The Bolt entity carries a numeric surrogate. Its `_id` property is the graph ID used by `elementId()`;
+ * - Bolt can return only references. Read missing properties in batches using the graph IDs;
  * - `startNode()` and `endNode()` don't work on matched relationships, so outgoing and incoming
  *   relationships are counted apart;
  * - the schema is declared, not inferred: `db.labels()`, `db.relationshipTypes()` and
@@ -13,9 +14,9 @@
  */
 import { BoltClient } from "petal/native";
 import { labelCountsStatement, orient, relCountsStatement } from "./cypher";
-import { decodeRows, graphOf, plainRows, type NativeResult } from "./encoded";
+import { decodeRows, graphOf, plainRows, type Encoded, type NativeResult } from "./encoded";
 import { filterRows } from "./hawdb";
-import { asNumber, cypherName, valueText, type DbRel, type GraphResult } from "./model";
+import { asNumber, cypherName, valueText, type DbRel, type GraphResult, type Value } from "./model";
 import { boltConnectError, boltUri } from "./memgraph";
 import { EMPTY_SCHEMA, SourceError, type Direction, type ExpandOptions, type GraphSource, type NeighborhoodEntry, type Schema, type SearchSpec } from "./source";
 
@@ -28,6 +29,9 @@ export interface PuppyGraphConnection {
 
 /** How many candidates a text search reads before Petal checks them. */
 export const PUPPY_TEXT_SCAN = 5000;
+const PROPERTY_BATCH = 1000;
+const REFERENCE_KEYS = new Set(["_id", "_inV", "_outV"]);
+type PuppyBolt = Pick<BoltClient, "connect" | "query" | "close" | "dispose">;
 
 export interface PuppyStatement {
   statement: string;
@@ -53,7 +57,8 @@ export function puppySearch(spec: SearchSpec, limit: number, schema: Schema): Pu
     columns.push(`n${i}`);
     if (i < spec.nodes.length - 1) {
       const type = spec.rels[i]?.type;
-      pattern += relPattern(`r${i}`, type, orient(schema, step.label, type, spec.nodes[i + 1].label));
+      const direction = spec.rels[i]?.direction ?? orient(schema, step.label, type, spec.nodes[i + 1].label);
+      pattern += relPattern(`r${i}`, type, direction);
       columns.push(`r${i}`);
     }
   });
@@ -112,23 +117,38 @@ export function schemaPatterns(res: NativeResult): Schema["patterns"] {
   return out;
 }
 
+type Entity = Extract<Encoded, { type: "Node" | "Relationship" }>;
+
+function collectEntities(cell: Encoded, out: Entity[]) {
+  if (cell.type === "Node" || cell.type === "Relationship") out.push(cell);
+  else if (cell.type === "List") for (const item of cell.value) collectEntities(item, out);
+  else if (cell.type === "Map") for (const item of Object.values(cell.value)) collectEntities(item, out);
+}
+
+const graphId = (value: Encoded | undefined) => value?.type === "String" && value.value ? value.value : undefined;
+
+/** PuppyGraph may order returned columns by name instead of projection order. */
+function namedColumn(result: NativeResult, name: string): number {
+  return result.columns.indexOf(name);
+}
+
 export class PuppyGraphSource implements GraphSource {
   readonly kind = "puppygraph" as const;
   readonly language = "Cypher" as const;
   readonly label: string;
   readonly key: string;
-  private client: BoltClient | null;
+  private client: PuppyBolt | null;
   private schemaCache: Schema = EMPTY_SCHEMA;
 
-  private constructor(client: BoltClient, uri: string) {
+  private constructor(client: PuppyBolt, uri: string) {
     this.client = client;
     this.label = uri.replace(/^[a-z+]+:\/\//, "");
     this.key = `puppygraph:${uri}`;
   }
 
-  static async connect(conn: PuppyGraphConnection): Promise<PuppyGraphSource> {
+  static async connect(conn: PuppyGraphConnection, transport?: PuppyBolt): Promise<PuppyGraphSource> {
     const uri = boltUri(conn.url, "PuppyGraph");
-    const client = new BoltClient();
+    const client = transport ?? new BoltClient();
     try {
       await client.connect(uri, conn.user, conn.password, "");
     } catch (e) {
@@ -157,6 +177,56 @@ export class PuppyGraphSource implements GraphSource {
     }
   }
 
+  private async readProperties(entities: Entity[], kind: Entity["type"]): Promise<Map<string, Record<string, Value>>> {
+    const ids = [...new Set(entities.flatMap((entity) => {
+      const id = graphId(entity.properties._id);
+      return id && entity.type === kind && Object.keys(entity.properties).every((key) => REFERENCE_KEYS.has(key)) ? [id] : [];
+    }))];
+    const properties = new Map<string, Record<string, Value>>();
+    const pattern = kind === "Node" ? "(item)" : "()-[item]->()";
+    for (let offset = 0; offset < ids.length; offset += PROPERTY_BATCH) {
+      const result = await this.run({
+        statement: `MATCH ${pattern} WHERE elementId(item) IN $ids RETURN elementId(item) AS element, properties(item) AS props`,
+        parameters: { ids: ids.slice(offset, offset + PROPERTY_BATCH) },
+      });
+      const element = namedColumn(result, "element");
+      const props = namedColumn(result, "props");
+      for (const row of result.rows) {
+        const id = graphId(row[element]);
+        const value = row[props];
+        if (id && value?.type === "Map") properties.set(id, value.value);
+      }
+    }
+    return properties;
+  }
+
+  private async graphResult(st: PuppyStatement): Promise<NativeResult> {
+    const result = await this.run(st);
+    const entities: Entity[] = [];
+    for (const row of result.cells) for (const cell of row) collectEntities(cell, entities);
+    if (!entities.length) return result;
+    const aliases = new Map<string, string>();
+    for (const entity of entities) {
+      const id = graphId(entity.properties._id);
+      if (entity.type === "Node" && id) aliases.set(entity.id, id);
+    }
+    const full = await Promise.all([this.readProperties(entities, "Node"), this.readProperties(entities, "Relationship")]);
+    // A nested value can be visited from more than one result path. Normalize each object once.
+    for (const entity of new Set(entities)) {
+      const id = graphId(entity.properties._id);
+      if (!id) continue;
+      entity.id = id;
+      if (entity.type === "Relationship") {
+        // PuppyGraph 1.x's reference metadata uses _inV for Bolt's start and _outV for its end.
+        entity.start = aliases.get(entity.start) ?? graphId(entity.properties._inV) ?? entity.start;
+        entity.end = aliases.get(entity.end) ?? graphId(entity.properties._outV) ?? entity.end;
+      }
+      const fetched = full[entity.type === "Node" ? 0 : 1].get(id);
+      if (fetched) entity.properties = { ...entity.properties, ...fetched };
+    }
+    return { ...result, ...graphOf(result.cells) };
+  }
+
   async schema(): Promise<Schema> {
     const names = async (statement: string) => (await this.run({ statement, parameters: {} })).rows.map((r) => valueText(r[0])).filter(Boolean);
     const [labelNames, typeNames] = await Promise.all([names(PUPPY_SCHEMA.labels), names(PUPPY_SCHEMA.types)]);
@@ -165,7 +235,13 @@ export class PuppyGraphSource implements GraphSource {
       const out = new Map<string, number>();
       if (!statement) return out;
       try {
-        for (const r of (await this.run(statement)).rows) out.set(valueText(r[0]), asNumber(r[1]) ?? 0);
+        const result = await this.run(statement);
+        const name = namedColumn(result, "name");
+        const count = namedColumn(result, "count");
+        for (const row of result.rows) {
+          const value = asNumber(row[count]);
+          if (row[name] && value !== undefined) out.set(valueText(row[name]), value);
+        }
       } catch {
         // no counts
       }
@@ -188,9 +264,16 @@ export class PuppyGraphSource implements GraphSource {
       try {
         const sample = await this.run({ statement: PUPPY_SCHEMA.samplePatterns, parameters: {} });
         const seen = new Set<string>();
-        for (const [f, t, e] of sample.rows) {
-          const froms = f.type === "List" ? f.value.map(valueText) : [];
-          const tos = e.type === "List" ? e.value.map(valueText) : [];
+        const fromColumn = namedColumn(sample, "f");
+        const typeColumn = namedColumn(sample, "t");
+        const toColumn = namedColumn(sample, "e");
+        for (const row of sample.rows) {
+          const f = row[fromColumn];
+          const t = row[typeColumn];
+          const e = row[toColumn];
+          if (!t) continue;
+          const froms = f?.type === "List" ? f.value.map(valueText) : [];
+          const tos = e?.type === "List" ? e.value.map(valueText) : [];
           for (const from of froms) {
             for (const to of tos) {
               const key = `${from}|${valueText(t)}|${to}`;
@@ -210,7 +293,7 @@ export class PuppyGraphSource implements GraphSource {
 
   async search(spec: SearchSpec, limit: number): Promise<GraphResult> {
     const st = puppySearch(spec, limit, this.schemaCache);
-    const res = await this.run(st);
+    const res = await this.graphResult(st);
     if (!st.text) return { nodes: res.nodes, rels: res.rels, rows: res.cells.length, table: { columns: res.columns, rows: res.rows } };
     const rows = filterRows(res.cells, res.columns, st.text, limit);
     return { ...graphOf(rows), rows: rows.length, table: { columns: res.columns, rows: plainRows(rows) } };
@@ -218,7 +301,7 @@ export class PuppyGraphSource implements GraphSource {
 
   async expand(ids: string[], options: ExpandOptions): Promise<GraphResult> {
     const st = puppyExpand(ids, options);
-    const res = await this.run(st);
+    const res = await this.graphResult(st);
     if (!st.text) return { nodes: res.nodes, rels: res.rels, rows: res.cells.length };
     const rows = filterRows(res.cells, res.columns, st.text, options.limit);
     return { ...graphOf(rows), rows: rows.length };
@@ -226,14 +309,18 @@ export class PuppyGraphSource implements GraphSource {
 
   async relationshipsAmong(ids: string[]): Promise<DbRel[]> {
     if (!ids.length) return [];
-    return (await this.run(puppyAmong(ids))).rels;
+    return (await this.graphResult(puppyAmong(ids))).rels;
   }
 
   async neighborhood(id: string): Promise<NeighborhoodEntry[]> {
     const entries: NeighborhoodEntry[] = [];
     for (const direction of ["out", "in"] as const) {
-      for (const r of (await this.run(puppyNeighborhood(id, direction))).rows) {
-        entries.push({ type: valueText(r[0]), direction, count: asNumber(r[1]) ?? 0 });
+      const result = await this.run(puppyNeighborhood(id, direction));
+      const type = namedColumn(result, "type");
+      const count = namedColumn(result, "count");
+      for (const row of result.rows) {
+        const value = asNumber(row[count]);
+        if (row[type] && value !== undefined) entries.push({ type: valueText(row[type]), direction, count: value });
       }
     }
     return entries.sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));

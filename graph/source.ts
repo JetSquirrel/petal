@@ -1,7 +1,4 @@
-/**
- * Where a scene's data comes from: a Neo4j database over HTTP, or Petal's built-in demo graph. Both answer
- * the same questions, so the rest of the app never writes Cypher of its own.
- */
+/** The shared interface for schema discovery, query execution, and graph exploration. */
 import type { DbRel, GraphResult } from "./model";
 
 export interface LabelInfo {
@@ -36,9 +33,9 @@ export interface NodeStep {
   text?: string;
 }
 
-/** A search: nodes and relationships alternate; `rels[i]` links `nodes[i]` to `nodes[i + 1]`. */
+/** `rels[i]` links `nodes[i]` to `nodes[i + 1]`. If omitted, direction is inferred from the schema. */
 export type SearchSpec =
-  | { kind: "pattern"; nodes: NodeStep[]; rels: { type?: string }[] }
+  | { kind: "pattern"; nodes: NodeStep[]; rels: { type?: string; direction?: Direction }[] }
   | { kind: "text"; term: string }
   | { kind: "raw"; statement: string };
 
@@ -61,10 +58,10 @@ export interface NeighborhoodEntry {
   count: number;
 }
 
-export type SourceKind = "neo4j" | "memgraph" | "puppygraph" | "tigergraph" | "neptune" | "nebula" | "gremlin" | "hawdb" | "demo";
+export type SourceKind = "neo4j" | "memgraph" | "puppygraph" | "tigergraph" | "neptune" | "nebula" | "gremlin" | "sparql" | "hawdb" | "demo";
 
 /** The query language a source runs as written (`{ kind: "raw" }`); null when it runs none. */
-export type QueryLanguage = "Cypher" | "nGQL" | "Gremlin" | null;
+export type QueryLanguage = "Cypher" | "nGQL" | "Gremlin" | "SPARQL" | null;
 
 export interface GraphSource {
   readonly kind: SourceKind;

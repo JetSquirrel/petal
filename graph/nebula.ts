@@ -107,7 +107,8 @@ export function ngqlSearch(spec: SearchSpec, limit: number, schema: Schema): str
     if (step.text) where.push(textFilter(`n${i}`, step.text));
     if (i < spec.nodes.length - 1) {
       const type = spec.rels[i]?.type;
-      pattern += relPattern(`r${i}`, type, orient(schema, step.label, type, spec.nodes[i + 1].label));
+      const direction = spec.rels[i]?.direction ?? orient(schema, step.label, type, spec.nodes[i + 1].label);
+      pattern += relPattern(`r${i}`, type, direction);
       columns.push(`r${i}`);
     }
   });

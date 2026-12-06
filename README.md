@@ -2,8 +2,8 @@
 
 **Explore your graph, one connection at a time.**
 
-Petal is a visual graph explorer in the spirit of Neo4j Bloom, for **Neo4j**, **Memgraph**, **PuppyGraph**, **TigerGraph**, **Amazon Neptune**,
-**NebulaGraph**, Gremlin servers and **HawDB**. It is a [Native Shell (NSH)](https://nsh.dev) app written in TSX, with
+Petal is a graph database IDE for **Neo4j**, **Memgraph**, **PuppyGraph**, **TigerGraph**, **Amazon Neptune**,
+**NebulaGraph**, Gremlin servers, **HawDB**, and **SPARQL** endpoints. It is a [Native Shell (NSH)](https://nsh.dev) app written in TSX, with
 a small Rust crate, and it draws the graph with [nsh-graph](../nsh-graph). It runs as a native app on Windows, macOS
 and Linux, and on the web (without HawDB). On the desktops HawDB is a separate program that Petal downloads the first
 time you use it, so it isn't part of the app's download.
@@ -32,6 +32,13 @@ the HawDB helper built from this checkout (`hawdb-helper/target/release`), so bu
 `nsh.json` grants what Petal uses: the network to any host (it connects to the databases you give it), the
 clipboard, the menu bar and status bar, the file picker, and files in its data folder (saved scenes) and in
 Downloads (exports).
+
+## Releases
+
+[Petal 0.2.0](https://github.com/JetSquirrel/petal/releases/tag/v0.2.0) has Windows installers (`.exe`), macOS disk
+images (`.dmg`), and Debian and Ubuntu packages (`.deb`) for x86-64 and ARM64. The release also includes portable
+archives, a static web bundle, and SHA-256 checksum files. The macOS apps use ad hoc signing. The Linux builds
+target Ubuntu 24.04 with GTK 4 and WebKitGTK 6.0.
 
 ## What it does
 
@@ -70,27 +77,31 @@ Downloads (exports).
   file** writes the scene to Downloads as JSON (`petal-scene/1`), and **Open file…** opens one, so you can pass a
   scene to someone connected to the same database; **Copy scene** and **Paste scene** do the same through the
   clipboard. A saved scene keeps its nodes' properties as they were when it was saved.
-- **Perspective.** Every label is a category with a color from a palette that was checked for color-blind viewers
-  (light and dark variants), a caption property and a size. Hiding a category or a relationship type takes it off
-  the canvas but keeps it in the scene. Petal remembers the perspective for each database.
+- **Sidebar.** **Overview** lists the database's labels and relationship types, with counts where available. Select
+  an item to add its matches to the scene. **History** keeps each database's queries and can copy them or open them
+  in a new Notebook tab for editing. **Styles** controls node colors, sizes and captions, and the visibility of
+  nodes and relationships. Petal remembers the perspective for each database.
 - **Inspector.** Labels, typed properties (Integer, Float, Date, List and so on), the node's ID, and copying the
   properties as JSON.
 - **Layouts.** Force, tree (hierarchical), circle and grid. Use pan, zoom and fit on the canvas, and toggle the
   relationship-type labels.
-- **Notebook.** The Explore / Notebook switch in the header (Ctrl/⌘ + 1 and + 2) turns the scene into a notebook, as
-  a database's own browser has one. Type a query in the database's language, or any search phrase, and press Run or
-  Ctrl/⌘ + Enter. Each run becomes a frame at the top, with its result as a **Graph**, a **Table** or the **Raw** rows
-  as JSON, and how long it took. Click a frame's query to edit and run it again. A frame can also run again as it is,
-  add its result to the scene, fold, or close. Petal remembers the frames for each database (their queries, not their
-  results), and they come back folded the next time you connect. On the demo graph, frames run search phrases and read-only Cypher.
+- **Schema.** Open the Schema workspace (Ctrl/⌘ + 3 on desktop) to view the graph's labels, relationship types and
+  known patterns. Filter the catalog by name, select an item to see its patterns, and open matching data in Explore.
+  Refresh schema reloads the catalog and the notebook's schema completions while keeping the scene. Some drivers
+  discover patterns by sampling the data.
+- **Notebook.** Open Notebook (Ctrl/⌘ + 2) to run a query or search phrase with **Run** or Ctrl/⌘ + Enter. Use **+**
+  for a query tab with its own draft and results. **All runs** shows results from every tab. Each result can be
+  viewed as a **Graph**, a **Table**, or **Raw** JSON and added to the scene. Use the frame's controls to edit, rerun,
+  fold, or close it. Petal remembers each database's frame queries and brings them back folded on the next
+  connection. The demo graph accepts search phrases and read-only Cypher.
   **Save** (Ctrl/⌘ + S) writes the notebook to a file in Downloads (`petal-notebook/1` JSON: each frame's query,
   author and view, one per line block so it diffs well, plus the kind of database it was written for). **Open…**
   (Ctrl/⌘ + Shift + O) replaces the frames with a file's queries, folded and not run, to run against the database
   you're connected to. On the web, Save copies the file's JSON to the clipboard.
 - **Assistants (MCP).** Petal can run an MCP server, so Claude Code or another MCP client can read the schema, run
   queries, look at your scene, and add to it and to your notebook. See [Assistants (MCP)](#assistants-mcp).
-- **Keyboard.** Ctrl/⌘ + K to search, + B to toggle the perspective panel, + Z to undo, + 0 to fit, + O to connect,
-  + 1 and + 2 to explore or use the notebook, + J to toggle the table, + Enter to run in the notebook, + S and
+- **Keyboard.** Ctrl/⌘ + K to search, + B to toggle the sidebar, + Z to undo, + 0 to fit, + O to connect,
+  + 1, + 2 and + 3 for Explore, Notebook and Schema, + J to toggle the table, + Enter to run in the notebook, + S and
   + Shift + O to save and open a notebook file.
 
 ## Connecting
@@ -99,7 +110,7 @@ The database button at the top right (Ctrl/⌘ + O) opens the connection manager
 client does: saved connections are listed on the left, and you can keep as many as you like, of any database.
 
 - **New connection** (+) shows the databases Petal can open: servers (Neo4j, Memgraph, PuppyGraph, TigerGraph, Amazon Neptune, NebulaGraph, any Gremlin
-  server) and HawDB, which runs on this computer. Pick one to fill in its settings.
+  server, SPARQL endpoints) and HawDB, which runs on this computer. Pick one to fill in its settings.
 - **Test** opens the database, reads its schema, reports what it found and closes it again, without leaving the
   graph you're exploring.
 - **Save** keeps the connection, under a name if you give it one. **Connect** saves it too, and switches to it.
@@ -108,6 +119,19 @@ client does: saved connections are listed on the left, and you can keep as many 
 Passwords are never saved. Petal keeps one only while it runs, so reconnecting in the same session doesn't ask for
 it again. Connections from Petal 0.2, which kept one per database kind, become saved connections the first time
 the new version starts.
+
+### SPARQL
+
+Enter the full SPARQL 1.1 query endpoint URL, for example `http://localhost:3030/dataset/query`, and optional HTTP
+Basic credentials. The server must accept form-encoded query POST requests and return SPARQL Results JSON.
+
+- Run `SELECT` and `ASK` in the notebook. Results are available as a table and as JSON. To draw triples, project
+  `?s`, `?p`, and `?o`, for example `SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 25`.
+- The Schema workspace reads up to 500 class names and 500 predicate names from the endpoint's default dataset.
+  The diagram uses a sample of triples between typed resources. Browse via the catalog or expand IRI nodes on the
+  graph. Literal and blank nodes appear in query results. Blank node identifiers are local to each response.
+- This driver uses the query endpoint. It supports reads through HTTP Basic or an unauthenticated endpoint.
+  Browser access requires the endpoint to allow cross-origin requests when served from a different origin.
 
 ### Neo4j
 
@@ -183,7 +207,8 @@ graph database. Petal speaks openCypher to it over Bolt, the same protocol it us
 
 PuppyGraph's openCypher is a subset, and Petal's statements stay inside what its documentation lists:
 
-- **IDs.** IDs are text such as `person[v1]` (the label and the ID column), read with `elementId()`.
+- **IDs and properties.** Petal uses graph IDs such as `person[v1]` for lookups. When Bolt returns entity
+  references, Petal reads their properties in batches with `elementId()` and `properties()`.
 - **Schema.** The schema is declared rather than inferred. Labels and types come from `db.labels()` and
   `db.relationshipTypes()`, and which labels a type joins comes from `db.schema.visualization()`. Counts are one
   `count(*)` per label and type; if counting fails, the schema shows without counts.
@@ -193,9 +218,9 @@ PuppyGraph's openCypher is a subset, and Petal's statements stay inside what its
   PuppyGraph doesn't document `toLower()` or `any()`. Words past those candidates aren't found, so a label in the
   phrase (`Person Ada`) helps.
 
-For about a minute after PuppyGraph starts, its Cypher engine isn't ready, and Petal says so. Petal hasn't been run
-against a live PuppyGraph yet. The statements follow PuppyGraph's documentation, and parameters (`$ids`) are
-assumed to work over Bolt as they do with Neo4j drivers.
+For about a minute after PuppyGraph starts, Petal reports that its Cypher engine is still starting. Connection,
+schema counts, text filtering, and adjacency expansion were tested locally against PuppyGraph 1.21.0 backed by
+PostgreSQL 15.
 
 ### TigerGraph
 
@@ -225,9 +250,9 @@ How Petal works with TigerGraph:
   word in a pattern needs a category before it (`Person Ada WORKS_AT Company`) so that Petal knows which string
   attributes to search.
 
-Petal hasn't been run against a live TigerGraph yet. The tests play TigerGraph's documented responses, but the
-shape of an interpreted openCypher query's results isn't documented, so Petal finds vertices (`v_id`, `v_type`)
-and edges (`e_type`, `from_id`, `to_id`) wherever they appear in them.
+Petal's connection, schema counts, relationship browsing, and notebook queries were tested locally against
+TigerGraph Community 4.2.5. When an interpreted result contains an edge and scalar vertex IDs, Petal reads its
+endpoints through REST++. Scalar-only query results remain available in the table and Raw views.
 
 ### HawDB
 

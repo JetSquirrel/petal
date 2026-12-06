@@ -13,6 +13,7 @@ import { NebulaSource } from "../graph/nebula";
 import { NeptuneSource } from "../graph/neptune";
 import { PuppyGraphSource } from "../graph/puppygraph";
 import { TigerGraphSource } from "../graph/tigergraph";
+import { SparqlSource } from "../graph/sparql";
 import { Neo4jSource } from "../graph/neo4j";
 import { mergeResults, type DbNode, type GraphResult } from "../graph/model";
 import { parsePhrase, phraseOf } from "../graph/phrase";
@@ -48,8 +49,8 @@ export interface ExpandFilter {
   limit?: number;
 }
 
-/** What the main area shows: the scene to explore, or the notebook of queries. */
-export type Mode = "explore" | "notebook";
+/** The active workspace. */
+export type Mode = "explore" | "notebook" | "schema";
 
 export interface Settings {
   /** The most rows a search or expansion brings in. */
@@ -84,6 +85,9 @@ export function createAppStore(options: AppStoreOptions = {}) {
 
   const source = signal<GraphSource>(options.source ?? new DemoSource());
   const schema = signal<Schema>(EMPTY_SCHEMA);
+  const schemaRefreshing = signal(false);
+  const schemaRefreshError = signal<string | null>(null);
+  let sourceVersion = 0;
   const connection = signal<ConnectionState>("connecting");
   const connectionError = signal<string | null>(null);
   /** What is running, for the busy indicator: "Searching", "Expanding". */
@@ -172,7 +176,8 @@ export function createAppStore(options: AppStoreOptions = {}) {
   }
 
   /** Switches to `next`: loads its schema and perspective, and empties the scene. */
-  async function use(next: GraphSource) {
+  async function use(next: GraphSource, initialSchema?: Schema) {
+    const version = ++sourceVersion;
     const previous = source();
     if (previous !== next) previous.close?.();
     batch(() => {
@@ -180,22 +185,48 @@ export function createAppStore(options: AppStoreOptions = {}) {
       connection.set("connecting");
       connectionError.set(null);
       schema.set(EMPTY_SCHEMA);
+      schemaRefreshing.set(false);
+      schemaRefreshError.set(null);
       scene.reset();
       graph.clearSelection();
     });
     try {
       await Promise.all([perspective.load(next.key), notebook.load(next.key), scenes.load(next.key)]);
-      const s = await next.schema();
-      if (source() !== next) return;
+      const s = initialSchema ?? await next.schema();
+      if (sourceVersion !== version) return;
       batch(() => {
         schema.set(s);
         perspective.register(s.labels.map((l) => l.name));
         connection.set("ready");
       });
     } catch (e) {
-      if (source() !== next) return;
+      if (sourceVersion !== version) return;
       connection.set("error");
       connectionError.set(errorMessage(e));
+    }
+  }
+
+  async function refreshSchema() {
+    if (connection() === "connecting" || schemaRefreshing()) return;
+    const version = sourceVersion;
+    const current = source();
+    batch(() => {
+      schemaRefreshing.set(true);
+      schemaRefreshError.set(null);
+    });
+    try {
+      const next = await current.schema();
+      if (sourceVersion !== version) return;
+      batch(() => {
+        schema.set(next);
+        perspective.register(next.labels.map((label) => label.name));
+        connection.set("ready");
+        connectionError.set(null);
+      });
+    } catch (error) {
+      if (sourceVersion === version) schemaRefreshError.set(errorMessage(error));
+    } finally {
+      if (sourceVersion === version) schemaRefreshing.set(false);
     }
   }
 
@@ -248,6 +279,8 @@ export function createAppStore(options: AppStoreOptions = {}) {
         return GremlinSource.connect(form);
       case "nebula":
         return NebulaSource.connect(form);
+      case "sparql":
+        return SparqlSource.connect(form);
       case "hawdb":
         // HawDB lets one handle own a folder: let go of the one in use before opening it again.
         if (source().kind === "hawdb") source().close?.();
@@ -284,13 +317,20 @@ export function createAppStore(options: AppStoreOptions = {}) {
   async function connect(form: ConnectionForm, entry: { id?: string; name?: string } = {}): Promise<string | null> {
     try {
       const next = await openSource(form);
+      let initialSchema: Schema;
+      try {
+        initialSchema = await next.schema();
+      } catch (error) {
+        next.close?.();
+        throw error;
+      }
       const { password: _p, loadDemo: _l, ...rest } = form as ConnectionForm & { password?: string; loadDemo?: boolean };
       const saved = saveConnection(
         { id: entry.id, name: entry.name ?? "", settings: rest as ConnectionSettings, lastUsed: Date.now() },
         "password" in form ? form.password : undefined,
       );
       activeConnection.set(saved.id);
-      await use(next);
+      await use(next, initialSchema);
       notify(`Connected to ${next.label}.`);
       return null;
     } catch (e) {
@@ -305,7 +345,8 @@ export function createAppStore(options: AppStoreOptions = {}) {
   }
 
   function rememberSearch(phrase: string) {
-    const list = [phrase, ...recent().filter((r) => r.toLowerCase() !== phrase.toLowerCase())].slice(0, 12);
+    const key = source().language === "SPARQL" ? (text: string) => text : (text: string) => text.toLowerCase();
+    const list = [phrase, ...recent().filter((r) => key(r) !== key(phrase))].slice(0, 12);
     recent.set(list);
     Storage.setItem(RECENT_KEY, JSON.stringify(list)).catch(() => {});
   }
@@ -329,6 +370,7 @@ export function createAppStore(options: AppStoreOptions = {}) {
    * Bloom does, so a new node shows how it connects to what you were looking at.
    */
   async function bring(result: GraphResult): Promise<{ addedNodes: number; addedRels: number }> {
+    const version = sourceVersion;
     const room = SCENE_LIMIT - scene.nodes().size;
     const fresh = result.nodes.filter((n) => !scene.nodes().has(n.id));
     if (fresh.length > room) {
@@ -349,6 +391,7 @@ export function createAppStore(options: AppStoreOptions = {}) {
         // the result itself still shows
       }
     }
+    if (sourceVersion !== version) return { addedNodes: 0, addedRels: 0 };
     return scene.add(mergeResults(result, among));
   }
 
@@ -361,10 +404,15 @@ export function createAppStore(options: AppStoreOptions = {}) {
   }
 
   async function search(spec: SearchSpec, phrase = phraseOf(spec)) {
-    rememberSearch(phrase);
+    // The search field's phrases infer direction from the schema and cannot replay an explicit direction.
+    if (spec.kind !== "pattern" || spec.rels.every((rel) => !rel.direction)) rememberSearch(phrase);
+    if (spec.kind === "raw") notebook.recordQuery(spec.statement);
     await task("Searching", async () => {
+      const version = sourceVersion;
       const result = await source().search(spec, settings().limit);
+      if (sourceVersion !== version) return;
       const change = await bring(result);
+      if (sourceVersion !== version) return;
       if (spec.kind === "raw" && result.rows > 0 && result.nodes.length === 0) {
         notify(`The query returned ${result.rows} ${result.rows === 1 ? "row" : "rows"} but no nodes to show.`);
       } else notify(describeChange(change, result.rows));
@@ -625,6 +673,9 @@ export function createAppStore(options: AppStoreOptions = {}) {
     perspective,
     source,
     schema,
+    refreshSchema,
+    schemaRefreshing,
+    schemaRefreshError,
     connection,
     connectionError,
     busy,

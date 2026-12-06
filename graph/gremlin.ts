@@ -264,7 +264,8 @@ export function gremlinSearch(spec: SearchSpec, limit: number, schema: Schema): 
   const keys = ["'n0'"];
   for (let i = 1; i < spec.nodes.length; i++) {
     const type = spec.rels[i - 1]?.type;
-    script += step(orient(schema, spec.nodes[i - 1].label, type, spec.nodes[i].label), type, `r${i - 1}`);
+    const direction = spec.rels[i - 1]?.direction ?? orient(schema, spec.nodes[i - 1].label, type, spec.nodes[i].label);
+    script += step(direction, type, `r${i - 1}`);
     script += `${has(spec.nodes[i].label)}.as('n${i}')`;
     keys.push(`'r${i - 1}'`, `'n${i}'`);
   }
@@ -607,6 +608,14 @@ export class GremlinSource implements GraphSource {
   async search(spec: SearchSpec, limit: number): Promise<GraphResult> {
     const q = gremlinSearch(spec, limit, this.schemaCache);
     const { data, graph } = await this.run(q.script);
+    if (spec.kind === "raw") {
+      return {
+        nodes: [...graph.nodes.values()],
+        rels: [...graph.rels.values()],
+        rows: data.length,
+        table: { columns: ["value"], rows: data.map((value) => [gValue(value)]) },
+      };
+    }
     if (!q.text) return { nodes: [...graph.nodes.values()], rels: [...graph.rels.values()], rows: data.length };
     // Keep the rows whose vertices contain their words.
     const kept = newCollected();

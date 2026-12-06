@@ -59,6 +59,24 @@ test("colors Gremlin steps and globals, and search phrases by the schema", () =>
   ]);
 });
 
+test("colors SPARQL IRIs containing fragments and completes schema terms", () => {
+  const iri = "https://example.org/model#Person";
+  expect(words(`SELECT ?s WHERE { ?s a <${iri}> } # types`, "SPARQL")).toEqual([
+    ["SELECT", "keyword"],
+    ["?s", "parameter"],
+    ["WHERE", "keyword"],
+    ["?s", "parameter"],
+    ["a", "keyword"],
+    [`<${iri}>`, "label"],
+    ["# types", "comment"],
+  ]);
+  const query = "SELECT ?s WHERE { ?s a <";
+  const items = completionsAt(query, query.length, query.length, {
+    language: "SPARQL", schema: { labels: [{ name: iri }], relTypes: [], patterns: [] }, propertyKeys: [],
+  });
+  expect(items.map((item) => item.insertText)).toEqual([`${iri}>`]);
+});
+
 const ctx = { language: "Cypher" as const, schema, propertyKeys: ["age", "name"] };
 const labelsOf = (text: string, c: Parameters<typeof completionsAt>[3] = ctx) => {
   const offset = text.length;

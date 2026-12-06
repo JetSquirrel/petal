@@ -30,6 +30,24 @@ export function appTests(platform: "windows" | "macos") {
     expect(stats(app.texts())).toBe("0 nodes, 0 relationships");
   });
 
+  test("the Schema workspace filters the catalog and opens a relationship pattern in Explore", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("id:example-Person");
+    await app.press("id:mode-schema");
+    await app.waitFor("id:schema-graph");
+    await app.press("id:schema-entry-Maintainer");
+    await app.waitFor("id:schema-pattern");
+    await app.press("id:schema-catalog-relationship");
+    await app.type("id:schema-filter", "works_at");
+    await app.waitFor("id:schema-entry-WORKS_AT");
+    expect(app.shows("id:schema-entry-LIVES_IN")).toBe(false);
+    await app.press("id:schema-entry-WORKS_AT");
+    await app.waitFor("id:schema-details");
+    await app.press("id:schema-pattern");
+    await app.waitUntil(() => /^36 nodes, \d+ relationships$/.test(stats(app.texts())), { timeout: 8000 });
+    expect(app.shows("id:schema-workspace")).toBe(false);
+  });
+
   test("typing a phrase suggests patterns and runs the one chosen", async () => {
     const app = await open("./App.tsx", DESKTOP);
     await app.waitFor("id:example-Person");
@@ -53,10 +71,42 @@ export function appTests(platform: "windows" | "macos") {
     await app.submit("id:search");
     await app.waitUntil(() => stats(app.texts()).startsWith("38 nodes"), { timeout: 8000 });
     const before = stats(app.texts());
+    await app.press("id:sidebar-tab-styles");
     await app.press("id:category-eye-City");
     expect(stats(app.texts())).toMatch(/^30 nodes, /);
     await app.press("id:category-eye-City");
     expect(stats(app.texts())).toBe(before);
+  });
+
+  test("sidebar tabs separate the database catalog, query history, and graph styles", async () => {
+    const app = await open("./App.tsx", {
+      ...DESKTOP,
+      storage: { "notebook:demo": JSON.stringify([{ text: "Person" }, { text: "City" }]) },
+    });
+    await app.waitFor("id:category-add-Person");
+    expect(app.shows("id:type-add-KNOWS")).toBe(true);
+    expect(app.shows("id:category-eye-Person")).toBe(false);
+
+    await app.press("id:sidebar-tab-styles");
+    await app.waitFor("id:category-eye-Person");
+    expect(app.shows("id:sidebar-edge-labels")).toBe(true);
+    expect(app.shows("id:category-add-Person")).toBe(false);
+
+    await app.press("id:sidebar-tab-history");
+    await app.waitFor("id:sidebar-history-query-1");
+    await app.type("id:sidebar-history-filter", "city");
+    expect(app.shows("id:sidebar-history-query-1")).toBe(false);
+    await app.press("id:sidebar-history-query-2");
+    await app.waitFor("id:notebook-tab-1");
+    expect(app.value("id:notebook-input")).toBe("City");
+    expect(app.shows("id:frame-0")).toBe(false);
+    expect(app.shows("id:sidebar-history")).toBe(true);
+
+    await app.press("id:notebook-run");
+    await app.waitFor("id:frame-0-summary");
+    await app.press("id:frame-0-close");
+    await app.waitFor("id:sidebar-history-query-3");
+    expect(JSON.parse(app.storage()["query-history:demo"]).map((entry: { text: string }) => entry.text)).toEqual(["City", "Person", "City"]);
   });
 
   test("selecting a node shows its properties and expands it by relationship type", async () => {
@@ -240,6 +290,41 @@ export function appTests(platform: "windows" | "macos") {
     expect(app.shows("id:frame-0-query")).toBe(true);
     expect(app.shows("id:frame-0-edit-start")).toBe(true);
     expect(JSON.parse(app.storage()["notebook:demo"])).toEqual([{ text: "Language", by: "you" }]);
+  });
+
+  test("notebook query tabs keep separate drafts and results while history keeps all runs", async () => {
+    const app = await open("./App.tsx", { ...DESKTOP, storage: { settings: JSON.stringify({ mode: "notebook" }) } });
+    await app.waitFor("id:notebook-empty");
+    await app.type("id:notebook-input", "Language");
+    await app.press("id:notebook-tab-new");
+    expect(app.value("id:notebook-input")).toBe("");
+    await app.type("id:notebook-input", "City");
+    await app.press("id:notebook-run");
+    await app.waitFor("id:frame-0-summary");
+    expect(app.value("id:notebook-input")).toBe("City");
+
+    await app.press("id:notebook-tab-new");
+    expect(app.shows("id:frame-0")).toBe(false);
+    await app.type("id:notebook-input", "Person");
+    await app.press("id:mode-explore");
+    await app.press("id:mode-notebook");
+    expect(app.value("id:notebook-input")).toBe("Person");
+    await app.press("id:notebook-tab-1");
+    expect(app.value("id:notebook-input")).toBe("City");
+    await app.waitFor("id:frame-0-summary");
+
+    await app.press("id:notebook-tab-close-1");
+    expect(app.value("id:notebook-input")).toBe("Person");
+    expect(app.shows("id:frame-0")).toBe(false);
+    await app.press("id:notebook-history");
+    expect(app.value("id:notebook-input")).toBe("Language");
+    await app.waitFor("id:frame-0-summary");
+    expect(app.texts()).toContain("City");
+
+    await app.setViewport(740, 620);
+    await app.press("id:notebook-tab-2");
+    expect(app.value("id:notebook-input")).toBe("Person");
+    expect(app.enabled("id:notebook-run")).toBe(true);
   });
 
   test("a frame that fails says why", async () => {
@@ -712,6 +797,7 @@ export function appTests(platform: "windows" | "macos") {
         const script: string = JSON.parse(req.body ?? "{}").gremlin;
         seen.push(script);
         if (script === "g.inject(1)") return ok(list({ "@type": "g:Int32", "@value": 1 }));
+        if (script === "g.V().hasLabel('person').count()") return ok(list(long(4)));
         if (script.startsWith("g.V().limit(200000).groupCount()")) return ok(list(gmap("person", long(4), "software", long(2))));
         if (script.startsWith("g.E().limit(200000).groupCount()")) return ok(list(gmap("created", long(4), "knows", long(2))));
         if (script.startsWith("g.E().limit(2000).project(")) return ok(list(gmap("f", "person", "t", "created", "e", "software"), gmap("f", "person", "t", "knows", "e", "person")));
@@ -757,6 +843,75 @@ export function appTests(platform: "windows" | "macos") {
     await connectGremlin(app, "nope");
     await app.waitFor("id:connect-error");
     expect(app.texts()).toContain("The user name or password is wrong.");
+  });
+
+  test("the notebook keeps scalar Gremlin results in the table and Raw view", async () => {
+    const app = await open("./App.tsx", { ...DESKTOP, network: gremlinServer([]) });
+    await app.waitFor("id:example-Person");
+    await connectGremlin(app, "password");
+    await app.waitFor("text:Connected to localhost:8182.");
+    await app.press("id:mode-notebook");
+    await app.type("id:notebook-input", "g.V().hasLabel('person').count()");
+    await app.press("id:notebook-run");
+    await app.waitFor("id:frame-0-table");
+    expect(app.texts().find((text) => /^1 row in \d+ ms$/.test(text))).toBeTruthy();
+    await app.press("id:frame-0-view-raw");
+    await app.waitUntil(() => app.texts().some((text) => text.includes('"value": 4')));
+  });
+
+  test("a SPARQL connection discovers classes and runs graph and boolean queries", async () => {
+    const endpoint = "http://localhost:3030/data/query";
+    const base = "https://example.org/";
+    const iri = (value: string) => ({ type: "uri", value: base + value });
+    const json = (vars: string[], bindings: unknown[]) => ({ body: { head: { vars }, results: { bindings } } });
+    const statements: string[] = [];
+    let classes = [iri("Person"), iri("Company")];
+    const app = await open("./App.tsx", {
+      ...DESKTOP,
+      network: {
+        [`POST ${endpoint}`]: (req: { headers: Record<string, string>; body?: string | null }) => {
+          const auth = req.headers.authorization ?? req.headers.Authorization;
+          if (auth !== "Basic YWRhOnNlY3JldA==") return { status: 401, body: "Unauthorized" };
+          const query = decodeURIComponent((req.body ?? "").replace(/^query=/, ""));
+          statements.push(query);
+          if (query.includes("?s a ?name")) return json(["name"], classes.map((name) => ({ name })));
+          if (query.includes("?s ?name ?o")) return json(["name"], [{ name: iri("worksAt") }]);
+          if (query.startsWith("SELECT DISTINCT ?from")) return json(["from", "p", "to"], [{ from: iri("Person"), p: iri("worksAt"), to: iri("Company") }]);
+          if (query.startsWith("SELECT DISTINCT ?n0 ?n1")) return json(["n0", "n1", "p0"], [{ n0: iri("ada"), n1: iri("acme"), p0: iri("worksAt") }]);
+          if (query.startsWith("ASK")) return { body: { head: {}, boolean: false } };
+          return json(["s", "p", "o"], [{ s: iri("ada"), p: iri("worksAt"), o: iri("acme") }]);
+        },
+      },
+    });
+    await app.waitFor("id:example-Person");
+    await app.press("id:connection");
+    await app.press("id:driver-sparql");
+    await app.type("id:connect-sparql-url", endpoint);
+    await app.type("id:connect-sparql-user", "ada");
+    await app.type("id:connect-password", "secret");
+    await app.press("id:connect-submit");
+    await app.waitFor("text:Connected to localhost:3030/data/query.");
+    expect(JSON.parse(app.storage().connections)[0].settings).toEqual({ kind: "sparql", url: endpoint, user: "ada" });
+
+    await app.press("id:mode-schema");
+    await app.waitFor(`id:schema-entry-${base}Person`);
+    classes = [...classes, iri("Project")];
+    await app.press("id:schema-refresh");
+    await app.waitFor(`id:schema-entry-${base}Project`);
+    expect(statements.filter((s) => s.includes("?s a ?name")).length).toBe(2);
+    await app.press(`id:schema-entry-${base}Person`);
+    await app.press("id:schema-pattern");
+    await app.waitFor("text:Added 2 nodes and 1 relationship.");
+    expect(statements.some((s) => s.includes("?n0 ?p0 ?n1 ."))).toBe(true);
+
+    await app.press("id:mode-notebook");
+    await app.type("id:notebook-input", "PREFIX ex: <https://example.org/>\nSELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 10");
+    await app.press("id:notebook-run");
+    await app.waitUntil(() => app.texts().some((s) => /^1 row · 2 nodes, 1 relationship in \d+ ms$/.test(s)));
+    await app.type("id:notebook-input", "ASK { ?s ?p ?o }");
+    await app.press("id:notebook-run");
+    await app.waitFor("text:false");
+    expect(statements.some((s) => s.startsWith("PREFIX ex:"))).toBe(true);
   });
 
   // --- Amazon Neptune played by the test: openCypher over HTTPS, signed with SigV4 --------------------------
@@ -869,7 +1024,7 @@ export function appTests(platform: "windows" | "macos") {
       [`GET ${TIGER}/restpp/graph/social/edges/Company/c1?limit=*`]: guard(() => ok([{ ...works, e_type: "WORKS_AT_REV", from_type: "Company", from_id: "c1", to_type: "Person", to_id: "p1" }])),
       [`POST ${TIGER}/gsql/v1/queries/interpret?graph=social`]: guard((req) => {
         seen.push(req.body ?? "");
-        if ((req.body ?? "").includes("MATCH (n0:Person)-[r0:WORKS_AT]->(n1:Company)")) return ok([{ n0: ada, r0: works, n1: acme }]);
+        if ((req.body ?? "").includes("MATCH (n0:Person)-[r0:WORKS_AT]->(n1:Company)")) return ok([{ T: [{ n0: "p1", r0: works, n1: "c1" }] }]);
         return { body: { error: true, message: "Unexpected query" } };
       }),
     };

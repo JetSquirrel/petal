@@ -39,6 +39,17 @@ const CYPHER_FUNCTIONS = [
 
 const NGQL_FUNCTIONS = [...CYPHER_FUNCTIONS, "id", "tags", "src", "dst", "rank", "properties", "hash", "now"];
 
+const SPARQL_KEYWORDS = [
+  "SELECT", "ASK", "PREFIX", "BASE", "DISTINCT", "REDUCED", "WHERE", "FROM", "NAMED", "GRAPH", "OPTIONAL", "UNION", "MINUS",
+  "FILTER", "EXISTS", "NOT", "BIND", "AS", "VALUES", "UNDEF", "SERVICE", "SILENT", "GROUP", "HAVING", "ORDER", "BY",
+  "ASC", "DESC", "LIMIT", "OFFSET", "IN", "TRUE", "FALSE",
+];
+
+const SPARQL_FUNCTIONS = [
+  "COUNT", "SUM", "AVG", "MIN", "MAX", "SAMPLE", "GROUP_CONCAT", "STR", "LANG", "LANGMATCHES", "DATATYPE", "BOUND", "isIRI",
+  "isBLANK", "isLITERAL", "isNUMERIC", "sameTerm", "REGEX", "CONTAINS", "STRSTARTS", "STRENDS", "LCASE", "UCASE", "COALESCE", "IF",
+];
+
 const GREMLIN_STEPS = [
   "V", "E", "addV", "addE", "has", "hasLabel", "hasId", "hasKey", "hasNot", "out", "in", "both", "outE", "inE", "bothE",
   "outV", "inV", "bothV", "otherV", "values", "valueMap", "elementMap", "properties", "id", "label", "count", "limit",
@@ -53,8 +64,8 @@ const GREMLIN_GLOBALS = ["g", "__", "P", "T", "TextP", "Order", "Column", "Scope
 const upperSet = (xs: string[]) => new Set(xs.map((x) => x.toUpperCase()));
 const lowerSet = (xs: string[]) => new Set(xs.map((x) => x.toLowerCase()));
 
-const KEYWORDS: Record<string, Set<string>> = { Cypher: upperSet(CYPHER_KEYWORDS), nGQL: upperSet(NGQL_KEYWORDS) };
-const FUNCTIONS: Record<string, Set<string>> = { Cypher: lowerSet(CYPHER_FUNCTIONS), nGQL: lowerSet(NGQL_FUNCTIONS) };
+const KEYWORDS: Record<string, Set<string>> = { Cypher: upperSet(CYPHER_KEYWORDS), nGQL: upperSet(NGQL_KEYWORDS), SPARQL: upperSet(SPARQL_KEYWORDS) };
+const FUNCTIONS: Record<string, Set<string>> = { Cypher: lowerSet(CYPHER_FUNCTIONS), nGQL: lowerSet(NGQL_FUNCTIONS), SPARQL: lowerSet(SPARQL_FUNCTIONS) };
 const GREMLIN_STEP_SET = new Set(GREMLIN_STEPS);
 const GREMLIN_GLOBAL_SET = new Set(GREMLIN_GLOBALS);
 
@@ -79,28 +90,37 @@ export function tokenizeQuery(text: string, language: QueryLanguage, schema?: Sc
   if (language === null) return tokenizePhrase(text, schema);
   const out: Token[] = [];
   const gremlin = language === "Gremlin";
+  const sparql = language === "SPARQL";
   const keywords = KEYWORDS[language] ?? new Set<string>();
   const functions = FUNCTIONS[language] ?? new Set<string>();
   let i = 0;
   const n = text.length;
   while (i < n) {
     const c = text[i];
-    // Comments: `//` to the end of the line, `/* … */`, and `#` in nGQL.
-    if (c === "/" && text[i + 1] === "/") {
+    if (sparql && c === "<") {
+      const iri = /^<[^<>"{}|^`\\\u0000-\u0020]*>/.exec(text.slice(i));
+      if (iri) {
+        out.push({ start: i, end: i + iri[0].length, kind: "label" });
+        i += iri[0].length;
+        continue;
+      }
+    }
+    // SPARQL uses # line comments. The other languages use // and /* … */.
+    if (!sparql && c === "/" && text[i + 1] === "/") {
       const e = text.indexOf("\n", i);
       const end = e < 0 ? n : e;
       out.push({ start: i, end, kind: "comment" });
       i = end;
       continue;
     }
-    if (c === "/" && text[i + 1] === "*") {
+    if (!sparql && c === "/" && text[i + 1] === "*") {
       const e = text.indexOf("*/", i + 2);
       const end = e < 0 ? n : e + 2;
       out.push({ start: i, end, kind: "comment" });
       i = end;
       continue;
     }
-    if (c === "#" && language === "nGQL") {
+    if (c === "#" && (language === "nGQL" || sparql)) {
       const e = text.indexOf("\n", i);
       const end = e < 0 ? n : e;
       out.push({ start: i, end, kind: "comment" });
@@ -109,9 +129,10 @@ export function tokenizeQuery(text: string, language: QueryLanguage, schema?: Sc
     }
     // Strings, with backslash escapes; an unclosed one runs to the end.
     if (c === "'" || c === '"') {
-      let j = i + 1;
-      while (j < n && text[j] !== c) j += text[j] === "\\" ? 2 : 1;
-      const end = Math.min(n, j + 1);
+      const quote = sparql && text.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
+      let j = i + quote.length;
+      while (j < n && !text.startsWith(quote, j)) j += text[j] === "\\" ? 2 : 1;
+      const end = Math.min(n, j + quote.length);
       out.push({ start: i, end, kind: "string" });
       i = end;
       continue;
@@ -138,7 +159,7 @@ export function tokenizeQuery(text: string, language: QueryLanguage, schema?: Sc
       i = j;
       continue;
     }
-    if ((c === "$" || (c === "@" && language === "nGQL")) && isIdentStart(text[i + 1] ?? "")) {
+    if ((c === "$" || (c === "@" && language === "nGQL") || (c === "?" && sparql)) && isIdentStart(text[i + 1] ?? "")) {
       let j = i + 1;
       while (j < n && isIdent(text[j])) j++;
       out.push({ start: i, end: j, kind: "parameter" });
@@ -156,6 +177,10 @@ export function tokenizeQuery(text: string, language: QueryLanguage, schema?: Sc
         if (before === "." && GREMLIN_STEP_SET.has(word)) kind = "function";
         else if (GREMLIN_GLOBAL_SET.has(word)) kind = "keyword";
         else if (after === "(" && GREMLIN_STEP_SET.has(word)) kind = "function";
+      } else if (sparql) {
+        if (before === ":" || text[j] === ":") kind = "label";
+        else if (after === "(" && functions.has(word.toLowerCase())) kind = "function";
+        else if (word === "a" || keywords.has(word.toUpperCase())) kind = "keyword";
       } else if (before === ":" && !insideBraces(text, i)) kind = "label";
       else if (text[i - 1] === "." && text[i - 2] !== ".") kind = "property";
       else if (after === "(" && functions.has(word.toLowerCase())) kind = "function";
@@ -277,6 +302,17 @@ export function completionsAt(text: string, offset: number, queryStart: number, 
     if (before === ".") return GREMLIN_STEPS.map((s) => ({ label: s, kind: "method", detail: "step", insertText: `${s}(`, sortText: `1${s}` }));
     // A string argument of `hasLabel(` / `out(` … gets no completion here (it is a literal).
     return GREMLIN_GLOBALS.map((s) => ({ label: s, kind: "keyword", sortText: `2${s}` }));
+  }
+
+  if (language === "SPARQL") {
+    if (before === "<") {
+      return [...schema.labels, ...schema.relTypes].map(({ name }) => ({ label: name, kind: "class", insertText: `${name}>` }));
+    }
+    if (before === "?" || before === "$" || before === ":") return [];
+    return [
+      ...SPARQL_KEYWORDS.map((label): Completion => ({ label, kind: "keyword" })),
+      ...SPARQL_FUNCTIONS.map((label): Completion => ({ label, kind: "function", insertText: `${label}(` })),
+    ];
   }
 
   // Cypher and nGQL.

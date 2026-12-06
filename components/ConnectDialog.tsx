@@ -3,10 +3,19 @@
  * either a driver to start a new one with or the chosen connection's settings, with Test, Save and Connect.
  * Drivers: Neo4j over its HTTP API or Bolt, Memgraph and PuppyGraph over Bolt, TigerGraph over HTTP, Amazon Neptune over openCypher (signed with SigV4 when it
  * uses IAM), NebulaGraph through its HTTP gateway, a Gremlin server (JanusGraph, HugeGraph, Neptune, TinkerPop),
- * and HawDB on this computer (downloaded the first time on the desktops). Passwords (and AWS secrets) are kept only while the app runs.
+ * SPARQL query endpoints, and HawDB on this computer. Passwords and AWS secrets are kept only while the app runs.
  */
-import { signal, Scroll, Text, View } from "nsh";
+import { Image, signal, Scroll, Text, View } from "nsh";
+import type { ImageAsset } from "nsh";
 import { Dialog } from "nsh/base";
+import neo4jLogo from "../assets/databases/neo4j.png";
+import memgraphLogo from "../assets/databases/memgraph.png";
+import puppygraphLogo from "../assets/databases/puppygraph.svg";
+import tigergraphLogo from "../assets/databases/tigergraph.png";
+import neptuneLogo from "../assets/databases/neptune.png";
+import nebulaLogo from "../assets/databases/nebula.svg";
+import gremlinLogo from "../assets/databases/gremlin.png";
+import hawdbLogo from "../assets/databases/hawdb.svg";
 import { DOWNLOAD_MB, missingMessage, type HawDbState } from "../graph/hawdbHelper";
 import { boltAvailable, isBoltAddress, withProtocol, type Neo4jProtocol } from "../graph/neo4j";
 import { joinSecret, splitSecret } from "../graph/neptune";
@@ -27,8 +36,7 @@ interface FieldSpec {
 interface Driver {
   kind: DriverKind;
   name: string;
-  /** Two letters for its mark. */
-  mark: string;
+  logo?: ImageAsset;
   blurb: string;
   group: "server" | "embedded";
   /** Its fields, a row at a time. */
@@ -42,7 +50,7 @@ const DRIVERS: Driver[] = [
   {
     kind: "neo4j",
     name: "Neo4j",
-    mark: "N4",
+    logo: neo4jLogo,
     blurb: "Neo4j 5 or later, including Aura, over its HTTP API or Bolt.",
     group: "server",
     password: true,
@@ -68,7 +76,7 @@ const DRIVERS: Driver[] = [
   {
     kind: "memgraph",
     name: "Memgraph",
-    mark: "MG",
+    logo: memgraphLogo,
     blurb: "Memgraph over Bolt, its binary protocol.",
     group: "server",
     password: true,
@@ -83,7 +91,7 @@ const DRIVERS: Driver[] = [
   {
     kind: "puppygraph",
     name: "PuppyGraph",
-    mark: "PG",
+    logo: puppygraphLogo,
     blurb: "PuppyGraph's openCypher over Bolt: your tables and lakes as a graph.",
     group: "server",
     password: true,
@@ -95,7 +103,7 @@ const DRIVERS: Driver[] = [
   {
     kind: "tigergraph",
     name: "TigerGraph",
-    mark: "TG",
+    logo: tigergraphLogo,
     blurb: "TigerGraph 3.9 or later, or TigerGraph Cloud, over its GSQL server's HTTP API.",
     group: "server",
     password: true,
@@ -110,7 +118,7 @@ const DRIVERS: Driver[] = [
   {
     kind: "neptune",
     name: "Amazon Neptune",
-    mark: "AN",
+    logo: neptuneLogo,
     blurb: "Neptune Database over openCypher, with IAM authentication or without.",
     group: "server",
     password: true,
@@ -134,7 +142,7 @@ const DRIVERS: Driver[] = [
   {
     kind: "nebula",
     name: "NebulaGraph",
-    mark: "NG",
+    logo: nebulaLogo,
     blurb: "NebulaGraph 3.5 or later, through nebula-http-gateway.",
     group: "server",
     password: true,
@@ -150,7 +158,7 @@ const DRIVERS: Driver[] = [
   {
     kind: "gremlin",
     name: "Gremlin",
-    mark: "GR",
+    logo: gremlinLogo,
     blurb: "Any Gremlin server: TinkerPop, JanusGraph, HugeGraph, Amazon Neptune.",
     group: "server",
     password: true,
@@ -171,9 +179,20 @@ const DRIVERS: Driver[] = [
     ],
   },
   {
+    kind: "sparql",
+    name: "SPARQL",
+    blurb: "RDF triplestores with a SPARQL 1.1 query endpoint.",
+    group: "server",
+    password: true,
+    rows: [
+      [{ key: "url", label: "Query endpoint", description: "The full URL, such as http://localhost:3030/dataset/query", testID: "connect-sparql-url", autoComplete: "url" }],
+      [{ key: "user", label: "User", description: "Optional HTTP Basic authentication", testID: "connect-sparql-user", autoComplete: "username" }],
+    ],
+  },
+  {
     kind: "hawdb",
     name: "HawDB",
-    mark: "HW",
+    logo: hawdbLogo,
     blurb: "An embedded database in a folder on this computer, opened by Petal itself.",
     group: "embedded",
     password: false,
@@ -332,9 +351,16 @@ function ConnectionManager() {
 }
 
 function DriverMark(props: { kind: DriverKind; large?: boolean }) {
+  const logo = () => driverOf(props.kind).logo;
+  const size = () => props.large ? 25 : 16;
   return (
-    <View class={`${props.large ? "h-10 w-10 rounded-lg" : "h-7 w-7 rounded-md"} items-center justify-center border border-border bg-background`}>
-      <Text class={`${props.large ? "text-sm" : "text-xs"} font-semibold tracking-tight text-muted-foreground`}>{driverOf(props.kind).mark}</Text>
+    <View
+      class={`${props.large ? "size-10 rounded-lg" : "size-7 rounded-md"} shrink-0 items-center justify-center border border-border ${logo() ? "bg-white" : "bg-secondary"}`}
+      accessibilityElementsHidden
+    >
+      <If when={logo()} else={<Icon name="graph" size={size()} tone="muted-foreground" />}>
+        {(src) => <Image src={src()} style={{ width: size(), height: size(), objectFit: "contain" }} />}
+      </If>
     </View>
   );
 }
