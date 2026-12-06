@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: petal-release-v0.2.0-backfill
+  group: petal-release-v0.2.0-web-retry
 
 env:
   NSH_VERSION: v0.7.2
@@ -50,12 +50,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, target: windows, platform: windows-x86_64, nsh-archive: nsh-windows-x86_64.zip }
-          - { os: windows-11-arm, target: windows, platform: windows-arm64, nsh-archive: nsh-windows-arm64.zip }
-          - { os: macos-15, target: macos, platform: macos-arm64, nsh-archive: nsh-macos-arm64.tar.gz }
-          - { os: macos-15-intel, target: macos, platform: macos-x86_64, nsh-archive: nsh-macos-x86_64.tar.gz }
-          - { os: ubuntu-24.04, target: linux, platform: linux-x86_64, nsh-archive: nsh-linux-x86_64.tar.gz }
-          - { os: ubuntu-24.04-arm, target: linux, platform: linux-arm64, nsh-archive: nsh-linux-arm64.tar.gz }
           - { os: ubuntu-24.04, target: web, platform: web, nsh-archive: nsh-linux-x86_64.tar.gz }
     defaults:
       run:
@@ -123,8 +117,8 @@ jobs:
             macos) ditto -c -k --keepParent .nsh/out/Petal.app "$asset.zip" ;;
             linux) mv .nsh/out/Petal.tar.gz "$asset.tar.gz" ;;
             web)
-              test -s .nsh/out/index.html
-              tar -czf "$asset.tar.gz" -C .nsh/out .
+              test -s .nsh/out/Petal/index.html
+              tar -czf "$asset.tar.gz" -C .nsh/out/Petal .
               ;;
           esac
       - uses: actions/upload-artifact@v7
