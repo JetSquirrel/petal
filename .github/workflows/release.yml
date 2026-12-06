@@ -1,0 +1,136 @@
+name: Petal v0.2.0 release backfill
+
+on:
+  push:
+    branches: ['codex/release-v0.2.0-assets']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: petal-release-v0.2.0-backfill
+
+env:
+  NSH_VERSION: v0.7.2
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.version.outputs.commit }}
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/v0.2.0
+          persist-credentials: false
+      - name: Check the release version
+        id: version
+        env:
+          TAG: v0.2.0
+        run: |
+          test "$(git rev-parse HEAD)" = "3f51d4f5dc7599db231bc099b1886594f265169d"
+          version=$(jq -er '.version' nsh.json)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::Invalid Petal version in nsh.json: $version"
+            exit 1
+          fi
+          if [[ -n "$TAG" && "$TAG" != "v$version" ]]; then
+            echo "::error::Tag $TAG does not match Petal version $version"
+            exit 1
+          fi
+          printf 'commit=%s\ntag=%s\nversion=%s\n' "$(git rev-parse HEAD)" "$TAG" "$version" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: Package (${{ matrix.platform }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: windows, platform: windows-x86_64, nsh-archive: nsh-windows-x86_64.zip }
+          - { os: windows-11-arm, target: windows, platform: windows-arm64, nsh-archive: nsh-windows-arm64.zip }
+          - { os: macos-15, target: macos, platform: macos-arm64, nsh-archive: nsh-macos-arm64.tar.gz }
+          - { os: macos-15-intel, target: macos, platform: macos-x86_64, nsh-archive: nsh-macos-x86_64.tar.gz }
+          - { os: ubuntu-24.04, target: linux, platform: linux-x86_64, nsh-archive: nsh-linux-x86_64.tar.gz }
+          - { os: ubuntu-24.04-arm, target: linux, platform: linux-arm64, nsh-archive: nsh-linux-arm64.tar.gz }
+          - { os: ubuntu-24.04, target: web, platform: web, nsh-archive: nsh-linux-x86_64.tar.gz }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm libclang-dev libgtk-4-dev libwebkitgtk-6.0-dev
+      - name: Set up the WebAssembly toolchain
+        if: matrix.target == 'web'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          echo 'CC_wasm32_unknown_unknown=/usr/bin/clang' >> "$GITHUB_ENV"
+          echo 'AR_wasm32_unknown_unknown=/usr/bin/llvm-ar' >> "$GITHUB_ENV"
+      - name: Set up the Windows toolchain
+        if: runner.os == 'Windows'
+        run: |
+          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+          echo 'RUST_MIN_STACK=268435456' >> "$GITHUB_ENV"
+      - name: Install NSH
+        env:
+          NSH_ARCHIVE: ${{ matrix.nsh-archive }}
+        run: |
+          mkdir -p .nsh/toolchain
+          cd .nsh/toolchain
+          url="https://github.com/longbridge/nsh/releases/download/$NSH_VERSION/$NSH_ARCHIVE"
+          curl --fail --silent --show-error --location --retry 3 --output "$NSH_ARCHIVE" "$url"
+          curl --fail --silent --show-error --location --retry 3 --output "$NSH_ARCHIVE.sha256" "$url.sha256"
+          case "$RUNNER_OS" in
+            Windows)
+              sha256sum -c "$NSH_ARCHIVE.sha256"
+              python -m zipfile -e "$NSH_ARCHIVE" .
+              cygpath -w "$PWD/nsh/bin" >> "$GITHUB_PATH"
+              ;;
+            macOS)
+              shasum -a 256 -c "$NSH_ARCHIVE.sha256"
+              tar -xzf "$NSH_ARCHIVE"
+              echo "$PWD/nsh/bin" >> "$GITHUB_PATH"
+              ;;
+            Linux)
+              sha256sum -c "$NSH_ARCHIVE.sha256"
+              tar -xzf "$NSH_ARCHIVE"
+              echo "$PWD/nsh/bin" >> "$GITHUB_PATH"
+              ;;
+          esac
+      - name: Package Petal
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          nsh --version
+          nsh package --target "$TARGET" --out .nsh/out
+          mkdir -p dist
+          asset="dist/Petal-$VERSION-$PLATFORM"
+          case "$TARGET" in
+            windows) mv .nsh/out/Petal.zip "$asset.zip" ;;
+            macos) ditto -c -k --keepParent .nsh/out/Petal.app "$asset.zip" ;;
+            linux) mv .nsh/out/Petal.tar.gz "$asset.tar.gz" ;;
+            web)
+              test -s .nsh/out/index.html
+              tar -czf "$asset.tar.gz" -C .nsh/out .
+              ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        with:
+          name: petal-${{ matrix.platform }}
+          path: dist/Petal-*
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
