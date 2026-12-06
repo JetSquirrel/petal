@@ -1,4 +1,4 @@
-name: Petal v0.2.0 desktop installers
+name: Petal v0.2.0 Debian packages
 
 on:
   push:
@@ -13,190 +13,70 @@ env:
   CHECKSUM: 6dc7f5d7f9a4ee67d217d187a92b336e364cdfbaf0a6097fa296a9b0550832f7
 
 jobs:
-  windows:
-    name: Windows ${{ matrix.arch }} installer
+  deb:
+    name: Linux ${{ matrix.deb-arch }} Debian package
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, arch: x86_64, setup-arch: x64compatible }
-          - { os: windows-11-arm, arch: arm64, setup-arch: arm64 }
+          - { os: ubuntu-24.04, arch: x86_64, deb-arch: amd64 }
+          - { os: ubuntu-24.04-arm, arch: arm64, deb-arch: arm64 }
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Build and test the installer
-        shell: pwsh
+      - name: Build the Debian package
         env:
           ARCH: ${{ matrix.arch }}
-          SETUP_ARCH: ${{ matrix.setup-arch }}
+          DEB_ARCH: ${{ matrix.deb-arch }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $zip = "Petal-$env:VERSION-windows-$env:ARCH.zip"
-          Invoke-WebRequest "$env:RELEASE/SHA256SUMS" -OutFile SHA256SUMS
-          if ((Get-FileHash SHA256SUMS).Hash -ne $env:CHECKSUM) { throw 'Incorrect checksum manifest' }
-          Invoke-WebRequest "$env:RELEASE/$zip" -OutFile $zip
-          $hash = (Get-FileHash $zip).Hash.ToLowerInvariant()
-          if ("$hash  $zip" -cnotin (Get-Content SHA256SUMS)) { throw "Incorrect archive: $zip" }
-          Expand-Archive $zip -DestinationPath payload
-          $script = @'
-          ; Made by `nsh package --target windows`; compile with Inno Setup 6 (ISCC.exe).
-          [Setup]
-          AppId=dev.petal.app
-          AppName=Petal
-          AppVersion=0.2.0
-          AppVerName=Petal 0.2.0
-          DefaultDirName={autopf}\Petal
-          DefaultGroupName=Petal
-          DisableProgramGroupPage=yes
-          DisableDirPage=auto
-          PrivilegesRequired=lowest
-          ArchitecturesAllowed=x64compatible
-          ArchitecturesInstallIn64BitMode=x64compatible
-          MinVersion=10.0.17763
-          OutputBaseFilename=Petal-setup
-          Compression=lzma2
-          SolidCompression=yes
-          WizardStyle=modern
-          CloseApplications=force
-          UninstallDisplayIcon={app}\Petal.exe
-          UninstallDisplayName=Petal
-          
-          [Tasks]
-          Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-          
-          [InstallDelete]
-          Type: filesandordirs; Name: "{app}\nsh"
-          
-          [Files]
-          Source: "Petal\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-          
-          [Icons]
-          Name: "{autoprograms}\Petal"; Filename: "{app}\Petal.exe"; AppUserModelID: "dev.petal.app"
-          Name: "{autodesktop}\Petal"; Filename: "{app}\Petal.exe"; AppUserModelID: "dev.petal.app"; Tasks: desktopicon
-          
-          [Run]
-          Filename: "{app}\Petal.exe"; Description: "{cm:LaunchProgram,Petal}"; Flags: nowait postinstall skipifsilent
-          
-          [Code]
-          function NshExpandEnvironmentStrings(Source: String; Target: String; Size: DWORD): DWORD;
-            external 'ExpandEnvironmentStringsW@kernel32.dll stdcall';
-          
-          function NshExpand(const Value: String): String;
-          var
-            Buffer: String;
-            Size: DWORD;
-          begin
-            Result := Value;
-            Size := NshExpandEnvironmentStrings(Value, #0, 0);
-            if Size = 0 then
-              Exit;
-            SetLength(Buffer, Size);
-            if NshExpandEnvironmentStrings(Value, Buffer, Size) > 0 then
-              Result := Copy(Buffer, 1, Size - 1);
-          end;
-          
-          function NshProgram(Command: String): String;
-          var
-            Quote: Integer;
-          begin
-            StringChangeEx(Command, #9, ' ', True);
-            Result := TrimLeft(Command);
-            if Copy(Result, 1, 1) = '"' then
-            begin
-              Delete(Result, 1, 1);
-              Quote := Pos('"', Result);
-              if Quote > 0 then
-                Result := Copy(Result, 1, Quote - 1);
-            end
-            else if Pos(' ', Result) > 0 then
-              Result := Copy(Result, 1, Pos(' ', Result) - 1);
-            StringChangeEx(Result, '/', '\', True);
-            if CompareText(Copy(Result, 1, 8), '\\?\UNC\') = 0 then
-              Result := '\' + Copy(Result, 8, Length(Result))
-            else if Copy(Result, 1, 4) = '\\?\' then
-              Delete(Result, 1, 4);
-          end;
-          
-          procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
-          var
-            Command, Exe: String;
-          begin
-            if CurUninstallStep <> usUninstall then
-              Exit;
-            if not RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'dev.petal.app', Command) then
-              Exit;
-            Exe := ExpandConstant('{app}') + '\Petal.exe';
-            if (CompareText(NshProgram(Command), Exe) = 0)
-              or (CompareText(NshProgram(NshExpand(Command)), Exe) = 0) then
-              RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'dev.petal.app');
-          end;
-          '@
-          $script = $script.Replace('ArchitecturesAllowed=x64compatible', "ArchitecturesAllowed=$env:SETUP_ARCH")
-          $script = $script.Replace('ArchitecturesInstallIn64BitMode=x64compatible', "ArchitecturesInstallIn64BitMode=$env:SETUP_ARCH")
-          Set-Content payload/Petal.iss -Value $script -Encoding utf8BOM
-          $inno = Join-Path $env:RUNNER_TEMP 'Petal Inno Setup'
-          $bootstrap = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
-          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $bootstrap
-          if ((Get-FileHash $bootstrap).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') {
-            throw 'Incorrect Inno Setup checksum'
-          }
-          $process = Start-Process $bootstrap -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$inno`"" -WindowStyle Hidden -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Inno Setup installation failed: $($process.ExitCode)" }
-          $name = "Petal-$env:VERSION-windows-$env:ARCH-setup"
-          $dist = (New-Item -ItemType Directory dist).FullName
-          & (Join-Path $inno ISCC.exe) "/O$dist" "/F$name" payload/Petal.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
-          $testPath = Join-Path $env:RUNNER_TEMP 'Petal installer smoke test'
-          $process = Start-Process (Join-Path $dist "$name.exe") -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$testPath`"" -WindowStyle Hidden -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Petal installation failed: $($process.ExitCode)" }
-          foreach ($file in @('Petal.exe', 'nsh/bundle.nshc', 'nsh/app.json')) {
-            if ((Get-FileHash (Join-Path $testPath $file)).Hash -ne (Get-FileHash "payload/Petal/$file").Hash) {
-              throw "Installed file does not match the archive: $file"
-            }
-          }
-          $uninstaller = Get-ChildItem -LiteralPath $testPath -Filter 'unins*.exe' -File | Select-Object -First 1
-          $process = Start-Process $uninstaller.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -WindowStyle Hidden -Wait -PassThru
-          if ($process.ExitCode -ne 0 -or (Test-Path (Join-Path $testPath Petal.exe))) { throw 'Petal uninstall failed' }
-      - uses: actions/upload-artifact@v7
-        with:
-          name: installer-windows-${{ matrix.arch }}
-          path: dist/*.exe
-          if-no-files-found: error
-          compression-level: 0
-
-  macos:
-    name: macOS ${{ matrix.arch }} disk image
-    runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, x86_64]
-    steps:
-      - name: Build and verify the disk image
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: |
-          set -eu
-          zip="Petal-$VERSION-macos-$ARCH.zip"
+          test "$(dpkg --print-architecture)" = "$DEB_ARCH"
+          source="Petal-$VERSION-linux-$ARCH.tar.gz"
           curl -fsSL --retry 3 -o SHA256SUMS "$RELEASE/SHA256SUMS"
-          printf '%s  SHA256SUMS\n' "$CHECKSUM" | shasum -a 256 -c
-          curl -fsSL --retry 3 -o "$zip" "$RELEASE/$zip"
-          grep -F "  $zip" SHA256SUMS | shasum -a 256 -c
-          mkdir -p stage dist mount
-          ditto -x -k "$zip" stage
-          ln -s /Applications stage/Applications
-          test "$(lipo -archs stage/Petal.app/Contents/MacOS/Petal)" = "$ARCH"
-          codesign --verify --deep --strict stage/Petal.app
-          dmg="dist/Petal-$VERSION-macos-$ARCH.dmg"
-          hdiutil create -volname 'Petal' -srcfolder stage -format UDZO "$dmg"
-          hdiutil verify "$dmg"
-          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mount" "$dmg"
-          trap 'hdiutil detach "$PWD/mount"' EXIT
-          test "$(readlink mount/Applications)" = /Applications
-          codesign --verify --deep --strict mount/Petal.app
-          cmp stage/Petal.app/Contents/MacOS/Petal mount/Petal.app/Contents/MacOS/Petal
+          printf '%s  SHA256SUMS\n' "$CHECKSUM" | sha256sum -c
+          curl -fsSL --retry 3 -o "$source" "$RELEASE/$source"
+          grep -F "  $source" SHA256SUMS | sha256sum -c
+          mkdir -p payload dist package/DEBIAN package/usr/lib package/usr/bin package/usr/share/{applications,metainfo}
+          tar -xzf "$source" -C payload
+          install_dir=package/usr/lib/dev.petal.app
+          mkdir "$install_dir"
+          install -m 0755 payload/Petal/Petal "$install_dir/Petal"
+          cp -r payload/Petal/nsh "$install_dir/nsh"
+          ln -s ../lib/dev.petal.app/Petal package/usr/bin/petal
+          sed 's/^Exec=Petal$/Exec=petal/' payload/Petal/dev.petal.app.desktop > package/usr/share/applications/dev.petal.app.desktop
+          install -m 0644 payload/Petal/dev.petal.app.metainfo.xml package/usr/share/metainfo/dev.petal.app.metainfo.xml
+          glibc=$(readelf --version-info "$install_dir/Petal" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | cut -d_ -f2 | sort -V | tail -1)
+          test -n "$glibc"
+          cat > package/DEBIAN/control <<EOF
+          Package: petal
+          Version: $VERSION
+          Section: utils
+          Priority: optional
+          Architecture: $DEB_ARCH
+          Maintainer: Petal contributors <20291255+JetSquirrel@users.noreply.github.com>
+          Installed-Size: $(du -sk package/usr | cut -f1)
+          Depends: libc6 (>= $glibc), libgtk-4-1 (>= 4.14), libwebkitgtk-6.0-4
+          Homepage: https://github.com/JetSquirrel/petal
+          Description: Desktop IDE for graph databases
+           Petal connects to graph databases and provides a query notebook and graph visualization.
+          EOF
+          dpkg-deb --root-owner-group --build package "dist/petal_${VERSION}_${DEB_ARCH}.deb"
+      - name: Verify native installation and removal
+        env:
+          DEB_ARCH: ${{ matrix.deb-arch }}
+        run: |
+          package="./dist/petal_${VERSION}_${DEB_ARCH}.deb"
+          test "$(dpkg-deb -f "$package" Architecture)" = "$DEB_ARCH"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends "$package"
+          test "$(readlink -f /usr/bin/petal)" = /usr/lib/dev.petal.app/Petal
+          cmp payload/Petal/Petal /usr/lib/dev.petal.app/Petal
+          cmp payload/Petal/nsh/bundle.nshc /usr/lib/dev.petal.app/nsh/bundle.nshc
+          ldd /usr/bin/petal > linked.txt
+          if grep 'not found' linked.txt; then exit 1; fi
+          sudo apt-get remove -y petal
+          test ! -e /usr/bin/petal
       - uses: actions/upload-artifact@v7
         with:
-          name: installer-macos-${{ matrix.arch }}
-          path: dist/*.dmg
+          name: installer-linux-${{ matrix.deb-arch }}
+          path: dist/*.deb
           if-no-files-found: error
           compression-level: 0
