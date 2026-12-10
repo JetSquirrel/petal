@@ -220,7 +220,6 @@ export function createMcp(host: ToolHost) {
   return { settings, status, port, error, activity, endpoint, restore, setEnabled, setPort, regenerateToken, setAllowWrites, stop };
 }
 
-export type Mcp = ReturnType<typeof createMcp>;
 
 /** The command that adds Petal to Claude Code. */
 export function claudeCodeCommand(endpoint: string, token: string): string {

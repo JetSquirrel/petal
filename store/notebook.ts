@@ -313,5 +313,5 @@ export function frameSummary(frame: Frame): string {
   if (r.table && r.table.columns.length) parts.push(n(r.rows, "row"));
   if (r.nodes.length || r.rels.length) parts.push(`${n(r.nodes.length, "node")}, ${n(r.rels.length, "relationship")}`);
   if (!parts.length) parts.push("Nothing found");
-  return `${parts.join(" · ")} in ${frame.ms ?? 0} ms`;
+  return `${parts.join("; ")} in ${frame.ms ?? 0} ms`;
 }

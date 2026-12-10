@@ -141,12 +141,19 @@ test("queries that write are told from queries that read", () => {
   expect(looksLikeWrite("MATCH (a)--(b) DELETE a", "Cypher")).toBe("uses DELETE");
 
   expect(looksLikeWrite("GO FROM 'a' OVER follow YIELD dst(edge)", "nGQL")).toBeNull();
-  expect(looksLikeWrite("MATCH (v) RETURN v -- INSERT in a comment", "nGQL")).toBeNull();
+  expect(looksLikeWrite("MATCH (v) RETURN v # INSERT in a comment", "nGQL")).toBeNull();
+  // `--` is a relationship in nGQL's MATCH too, so it hides nothing.
+  expect(looksLikeWrite("MATCH (a)--(b) RETURN a; DROP SPACE prod", "nGQL")).toBe("uses DROP");
+  expect(looksLikeWrite("INSERT (:Person {name: 'x'})", "Cypher")).toBe("uses INSERT");
+  expect(looksLikeWrite("INTERPRET QUERY () FOR GRAPH g { INSERT INTO Person VALUES (\"x\"); }", "Cypher")).toBe("uses INSERT");
   expect(looksLikeWrite("INSERT VERTEX player(name) VALUES 'p':('x')", "nGQL")).toBe("uses INSERT");
   expect(looksLikeWrite("g.V().hasLabel('person').valueMap()", "Gremlin")).toBeNull();
   expect(looksLikeWrite("g.V().hasLabel('person').properties('name')", "Gremlin")).toBeNull();
   expect(looksLikeWrite("g.addV('person').property('name', 'x')", "Gremlin")).toBe("calls addV()");
   expect(looksLikeWrite("g.V('1').drop()", "Gremlin")).toBe("calls drop()");
+  expect(looksLikeWrite("g.V('1'). drop()", "Gremlin")).toBe("calls drop()");
+  expect(looksLikeWrite("graph.addVertex('person')", "Gremlin")).toBe("calls addVertex()");
+  expect(looksLikeWrite("g.V().each { it.remove() }", "Gremlin")).toBe("calls remove()");
 });
 
 test("blanks literals, names and comments, by language", () => {

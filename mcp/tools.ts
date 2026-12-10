@@ -248,15 +248,15 @@ function writeRefusal(what: string): string {
 
 /**
  * Text with string literals, quoted names and comments blanked out, so their words aren't read as keywords.
- * Comments are `//` and `/* *\/` in Cypher and Gremlin; nGQL also has `#` and `--` (which in Cypher is a
- * relationship, `(a)--(b)`, so it stays).
+ * Comments are `//` and `/* *\/` in Cypher and Gremlin; nGQL also has `#`. `--` is not read as one in any
+ * language: it is a relationship in a pattern, `(a)--(b)`, and what follows it has to be checked.
  */
 export function code(statement: string, language: string | null): string {
   const s = statement;
   let out = "";
   let i = 0;
   const lineComment = (at: number) =>
-    s.startsWith("//", at) || (language === "nGQL" && (s[at] === "#" || s.startsWith("--", at)));
+    s.startsWith("//", at) || (language === "nGQL" && s[at] === "#");
   while (i < s.length) {
     const ch = s[i];
     if (s.startsWith("/*", i)) {
@@ -286,9 +286,10 @@ export function code(statement: string, language: string | null): string {
   return out;
 }
 
-const CYPHER_WRITES = /(?<![.\w$])(CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|FOREACH|LOAD\s+CSV|ALTER|RENAME|GRANT|REVOKE|DENY|IN\s+TRANSACTIONS)(?![\w$])/i;
+const CYPHER_WRITES = /(?<![.\w$])(CREATE|MERGE|INSERT|UPDATE|UPSERT|DELETE|DETACH|SET|REMOVE|DROP|FOREACH|LOAD\s+CSV|ALTER|RENAME|GRANT|REVOKE|DENY|IN\s+TRANSACTIONS)(?![\w$])/i;
 const NGQL_WRITES = /(?<![.\w$])(INSERT|UPDATE|UPSERT|DELETE|CREATE|DROP|ALTER|CLEAR|REBUILD|SUBMIT|DOWNLOAD|INGEST|GRANT|REVOKE|KILL|BALANCE|ADD|REMOVE|SIGN|MERGE|RESTORE)(?![\w$])/i;
-const GREMLIN_WRITES = /(\baddV|\baddE|\bmergeV|\bmergeE|\.drop|\.property|\.io|\.sideEffect)\s*\(/;
+// Scripts go to the server as Groovy, so the graph's own methods (`graph.addVertex`, `it.remove()`) count too.
+const GREMLIN_WRITES = /(\baddV|\baddE|\bmergeV|\bmergeE|\baddVertex|\baddEdge|\.\s*drop|\.\s*property|\.\s*io|\.\s*sideEffect|\.\s*remove|\.\s*tx)\s*\(/;
 /** Procedures Cypher may call that only read. */
 const READ_PROCEDURES = /^(db\.(labels|relationshipTypes|propertyKeys|schema\.\w+|indexes|constraints|info)|dbms\.(components|procedures|functions)|apoc\.meta\.\w+|mg\.procedures|schema\.(node_type_properties|rel_type_properties))$/i;
 
@@ -301,7 +302,7 @@ export function looksLikeWrite(statement: string, language: string | null): stri
   const c = code(statement, language);
   if (language === "Gremlin") {
     const m = GREMLIN_WRITES.exec(c);
-    return m ? `calls ${m[1].replace(/^\./, "")}()` : null;
+    return m ? `calls ${m[1].replace(/^\.\s*/, "")}()` : null;
   }
   const m = (language === "nGQL" ? NGQL_WRITES : CYPHER_WRITES).exec(c);
   if (m) return `uses ${m[1].toUpperCase().replace(/\s+/g, " ")}`;

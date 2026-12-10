@@ -12,7 +12,6 @@ export interface Statement {
 
 const int = (n: number) => String(Math.max(1, Math.floor(n)));
 
-/** The Cypher of a database, where it differs from Neo4j's. */
 /**
  * The Cypher of a database, where it differs from Neo4j's. `neo4j-bolt` is Neo4j through Petal's Bolt client,
  * which speaks Bolt 4.4: nodes come with their integer IDs, not element IDs, so they are matched with `id()`.
@@ -135,5 +134,6 @@ export function relCountsStatement(types: string[]): Statement {
 
 /** Whether text in the search field reads as Cypher rather than a search phrase. */
 export function looksLikeCypher(text: string): boolean {
-  return /^\s*(MATCH|OPTIONAL\s+MATCH|CALL|WITH|UNWIND|RETURN|SHOW|CYPHER)\b/i.test(text);
+  // CREATE and MERGE only before a pattern: on their own they are words to search for.
+  return /^\s*((EXPLAIN|PROFILE)\s+)?((MATCH|OPTIONAL\s+MATCH|CALL|WITH|UNWIND|RETURN|SHOW|CYPHER)\b|(CREATE|MERGE)\s*\()/i.test(text);
 }

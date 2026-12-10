@@ -60,6 +60,9 @@ test("reads labels, types and words, in any case", () => {
   expect(parsePhrase("Person City", schema)).toEqual({ kind: "pattern", nodes: [{ label: "Person" }, { label: "City" }], rels: [{}] });
   expect(parsePhrase("lattice", schema)).toEqual({ kind: "text", term: "lattice" });
   expect(parsePhrase("match (n) return n", schema)).toEqual({ kind: "raw", statement: "match (n) return n" });
+  expect(parsePhrase("CREATE (:Person {name: 'x'})", schema)?.kind).toBe("raw");
+  expect(parsePhrase("explain match (n) return n", schema)?.kind).toBe("raw");
+  expect(parsePhrase("Create", schema)?.kind).not.toBe("raw");
   expect(parsePhrase("   ", schema)).toBe(null);
 });
 

@@ -907,7 +907,7 @@ export function appTests(platform: "windows" | "macos") {
     await app.press("id:mode-notebook");
     await app.type("id:notebook-input", "PREFIX ex: <https://example.org/>\nSELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 10");
     await app.press("id:notebook-run");
-    await app.waitUntil(() => app.texts().some((s) => /^1 row · 2 nodes, 1 relationship in \d+ ms$/.test(s)));
+    await app.waitUntil(() => app.texts().some((s) => /^1 row; 2 nodes, 1 relationship in \d+ ms$/.test(s)));
     await app.type("id:notebook-input", "ASK { ?s ?p ?o }");
     await app.press("id:notebook-run");
     await app.waitFor("text:false");

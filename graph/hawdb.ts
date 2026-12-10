@@ -17,7 +17,7 @@ import { hawDbState, helperPath, missingMessage } from "./hawdbHelper";
 import { orient } from "./cypher";
 import { demoGraph } from "./demoData";
 import { decodeRows, graphOf, plainRows, toNode, type Encoded, type NativeResult } from "./encoded";
-import { asNumber, valueText, type DbNode, type DbRel, type GraphResult } from "./model";
+import { asNumber, containsText, valueText, type DbNode, type DbRel, type GraphResult } from "./model";
 import {
   EMPTY_SCHEMA,
   SourceError,
@@ -120,11 +120,6 @@ export function hawCreateRels(type: string, from: string, to: string, keys: stri
 }
 
 // ---------------------------------------------------------------------------------------------------------
-
-function containsText(n: DbNode, term: string): boolean {
-  const t = term.toLowerCase();
-  return Object.values(n.properties).some((v) => v.type !== "Null" && valueText(v).toLowerCase().includes(t));
-}
 
 /** The rows of a pattern whose nodes contain their words, at most `limit`. */
 export function filterRows(cells: Encoded[][], columns: string[], text: (string | undefined)[], limit: number): Encoded[][] {

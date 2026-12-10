@@ -57,7 +57,7 @@ function iriRef(iri: string): string {
 function termValue(term: Term): Value {
   if (term.type === "uri") return { type: "Text", kind: "IRI", value: term.value };
   if (term.type === "bnode") return { type: "Text", kind: "Blank node", value: `_:${term.value}` };
-  if (term["xml:lang"]) return { type: "Text", kind: `Language · ${term["xml:lang"]}`, value: term.value };
+  if (term["xml:lang"]) return { type: "Text", kind: `Language ${term["xml:lang"]}`, value: term.value };
   const kind = term.datatype?.startsWith(XSD) ? term.datatype.slice(XSD.length) : term.datatype;
   if (kind === "boolean" && /^(true|false|0|1)$/.test(term.value)) return { type: "Boolean", value: term.value === "true" || term.value === "1" };
   if (kind === "integer" && /^[+-]?\d+$/.test(term.value)) return { type: "Integer", value: term.value };

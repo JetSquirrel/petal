@@ -112,7 +112,10 @@ export function createAppStore(options: AppStoreOptions = {}) {
   const panelOpen = () => perspectiveVisibility()();
   const togglePerspective = () => perspectiveVisibility().update((open) => !open);
   const scenes = createSavedScenes();
-  /** Where an opened scene's nodes start on the canvas, until it has drawn them. */
+  /**
+   * Where the nodes of the scene last opened start when the canvas first gets them (also when it is mounted
+   * later, or one of them comes back after being dismissed).
+   */
   const places = signal<Record<string, NodePlace> | null>(null);
   const notebook = createNotebook({
     source: () => source(),
@@ -188,6 +191,7 @@ export function createAppStore(options: AppStoreOptions = {}) {
       schemaRefreshing.set(false);
       schemaRefreshError.set(null);
       scene.reset();
+      places.set(null);
       graph.clearSelection();
     });
     try {
@@ -282,10 +286,17 @@ export function createAppStore(options: AppStoreOptions = {}) {
       case "sparql":
         return SparqlSource.connect(form);
       case "hawdb":
-        // HawDB lets one handle own a folder: let go of the one in use before opening it again.
-        if (source().kind === "hawdb") source().close?.();
+        // HawDB lets one handle own a folder: let go of the one in use before opening the same folder again.
+        if (holdsHawDbFolder(form.path)) source().close?.();
         return HawDbSource.open(form.path, { loadDemo: form.loadDemo });
     }
+  }
+
+  /** Whether the database in use is the HawDB folder `path` (opening it again needs the one in use closed first). */
+  function holdsHawDbFolder(path: string): boolean {
+    const current = source();
+    // One in memory (no path) holds no folder.
+    return current instanceof HawDbSource && current.path !== "" && current.path === path.trim();
   }
 
   /**
@@ -315,6 +326,7 @@ export function createAppStore(options: AppStoreOptions = {}) {
    * Resolves with an error message, or null once it is in use.
    */
   async function connect(form: ConnectionForm, entry: { id?: string; name?: string } = {}): Promise<string | null> {
+    const reopening = form.kind === "hawdb" && holdsHawDbFolder(form.path);
     try {
       const next = await openSource(form);
       let initialSchema: Schema;
@@ -334,6 +346,8 @@ export function createAppStore(options: AppStoreOptions = {}) {
       notify(`Connected to ${next.label}.`);
       return null;
     } catch (e) {
+      // The folder in use was closed to open it again and that failed: nothing is left to query there.
+      if (reopening && holdsHawDbFolder(form.path)) await useDemo();
       return errorMessage(e);
     }
   }
@@ -427,6 +441,7 @@ export function createAppStore(options: AppStoreOptions = {}) {
     if (!ids.length) return;
     const filtered = !!(opts.label || opts.text);
     await task("Expanding", async () => {
+      const version = sourceVersion;
       const result = await source().expand(ids, {
         type: opts.type,
         direction: opts.direction,
@@ -434,7 +449,10 @@ export function createAppStore(options: AppStoreOptions = {}) {
         text: opts.text?.trim() || undefined,
         limit: opts.limit && opts.limit > 0 ? Math.floor(opts.limit) : settings().limit,
       });
+      // Another database was connected meanwhile: these neighbors are not its nodes.
+      if (sourceVersion !== version) return;
       const change = await bring(result);
+      if (sourceVersion !== version) return;
       if (change.addedNodes || change.addedRels) notify(describeChange(change, result.rows));
       else notify(filtered && !result.rows ? "No neighbors match the filters." : "No more neighbors to show.");
     });
@@ -515,12 +533,10 @@ export function createAppStore(options: AppStoreOptions = {}) {
       graph.clearSelection();
       scene.replace({ nodes, rels: saved.rels });
     });
-    // Once the canvas has the nodes where they start, let the layout own them again and pin the pinned ones.
-    setTimeout(() => {
-      places.set(null);
-      for (const [id, p] of Object.entries(saved.layout)) if (p[2] === 1 && scene.nodes().has(id)) graph.setPinned(id, true);
-      graph.fit();
-    }, 60);
+    // The canvas has the scene now, or is loading it (the controller then waits until it is shown): every node
+    // goes to its saved place, those already on the canvas too, and the pinned ones are pinned there.
+    graph.setPositions(Object.entries(saved.layout).map(([id, p]) => ({ id, x: p[0], y: p[1], pinned: p[2] === 1 })));
+    graph.fit();
     const left = saved.nodes.length - nodes.length;
     notify(left > 0 ? `Opened “${saved.name}”; ${left} nodes past the scene's ${SCENE_LIMIT} were left out.` : `Opened “${saved.name || "the scene"}”.`);
   }

@@ -164,4 +164,3 @@ export function createSavedScenes(options: { files?: boolean } = {}) {
   return { list, load, save, remove, files };
 }
 
-export type SavedScenes = ReturnType<typeof createSavedScenes>;
