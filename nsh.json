@@ -4,7 +4,7 @@
   "version": "0.2.0",
   "build": 2,
   "icon": "assets/petal.png",
-  "nsh": ">=0.7",
+  "nsh": ">=0.9",
   "theme": "theme.json",
   "rust": ".",
   "window": {
@@ -25,6 +25,6 @@
     }
   },
   "dependencies": {
-    "nsh-graph": "^0.4.1"
+    "nsh-graph": "^0.5.0"
   }
 }
