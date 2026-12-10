@@ -185,6 +185,64 @@ export function appTests(platform: "windows" | "macos") {
     expect(app.shows("id:scene-table")).toBe(false);
   });
 
+  test("opening a saved scene puts the nodes back where they were, pinned as they were", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("id:example-Person");
+    // One node, pinned from the inspector, then the people around it.
+    await app.type("id:search", "Lattice");
+    await app.submit("id:search");
+    await app.waitFor("text:Added 1 node.");
+    await app.wait(400);
+    await app.drag("id:scene", {}); // lands on the middle, where the one node is: a tap
+    await app.waitFor("id:pin");
+    await app.press("id:pin");
+    await app.clear("id:search");
+    await app.type("id:search", "Person");
+    await app.submit("id:search");
+    await app.waitUntil(() => stats(app.texts()).startsWith("31 nodes"), { timeout: 8000 });
+    await app.wait(1500); // the layout settles
+
+    /** The layout the canvas has now, as Copy scene writes it. */
+    const layout = async (): Promise<Record<string, number[]>> => {
+      if (!app.shows("id:scene-copy")) await app.press("id:scenes-open");
+      await app.waitFor("id:scene-copy");
+      await app.press("id:scene-copy");
+      await app.waitUntil(() => (app.clipboard() ?? "").includes("petal-scene/1"));
+      return JSON.parse(app.clipboard()!).layout;
+    };
+    const openPeople = async () => {
+      if (!app.shows("id:scene-People")) await app.press("id:scenes-open");
+      await app.waitFor("id:scene-People");
+      await app.press("id:scene-People");
+      await app.waitFor("text:Opened “People”.");
+      await app.wait(500);
+    };
+
+    if (!app.shows("id:scene-name")) await app.press("id:scenes-open");
+    await app.waitFor("id:scene-name");
+    await app.type("id:scene-name", "People");
+    await app.press("id:scene-save");
+    await app.waitFor("text:Saved the scene as “People”.");
+    const saved = await layout();
+    expect(Object.keys(saved)).toHaveLength(31);
+    expect(Object.values(saved).filter((p) => p[2] === 1)).toHaveLength(1);
+
+    // The nodes still on the canvas, unpinned and laid out again somewhere else, go back.
+    await app.press("id:pin"); // the node is still selected: unpinned now
+    await app.press("id:relayout");
+    await app.wait(1500);
+    const moved = await layout();
+    expect(moved).not.toEqual(saved);
+    await openPeople();
+    expect(await layout()).toEqual(saved);
+
+    // So do nodes the canvas no longer has.
+    await app.press("id:clear");
+    await app.waitFor("id:empty");
+    await openPeople();
+    expect(await layout()).toEqual(saved);
+  });
+
   test("a scene saved under a name opens again, undo goes back, and it can be deleted", async () => {
     const app = await open("./App.tsx", DESKTOP);
     await app.waitFor("id:example-Person");
