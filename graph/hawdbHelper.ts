@@ -117,8 +117,3 @@ export async function installHelper(): Promise<string> {
   resolved = null;
   return version;
 }
-
-/** Forgets the helper found, so the next `helperPath` looks again (tests). */
-export function resetHelper() {
-  resolved = null;
-}

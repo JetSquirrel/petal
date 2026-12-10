@@ -291,7 +291,7 @@ mod install {
     /// The helper built from this checkout (`hawdb-helper/target/…`), for `nsh run` and `nsh test`; ""
     /// in release builds, which download it.
     ///
-    /// nsh 0.7 builds the crate through a manifest of its own under `.nsh/rust/app-crates/`, so the
+    /// nsh builds the crate through a manifest of its own under `.nsh/rust/app-crates/`, so the
     /// checkout is the nearest folder above the manifest with `hawdb-helper/Cargo.toml`.
     pub fn dev_path() -> String {
         if !cfg!(debug_assertions) {

@@ -82,7 +82,7 @@ export function ScenesMenu() {
                 <View class="flex-1 py-1">
                   <Text class="text-sm text-popover-foreground line-clamp-1">{s().name}</Text>
                   <Text class="text-xs text-muted-foreground tabular-nums">
-                    {`${s().nodes.length} ${s().nodes.length === 1 ? "node" : "nodes"} · ${when(s().savedAt)}`}
+                    {`${s().nodes.length} ${s().nodes.length === 1 ? "node" : "nodes"}, ${when(s().savedAt)}`}
                   </Text>
                 </View>
               </Row>

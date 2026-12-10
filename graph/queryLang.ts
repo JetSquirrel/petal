@@ -291,9 +291,9 @@ export function completionsAt(text: string, offset: number, queryStart: number, 
   const before = text[queryStart - 1] ?? "";
   const counted = (n?: number) => (n === undefined ? undefined : `${n.toLocaleString()}`);
   const labels = (): Completion[] =>
-    schema.labels.map((l) => ({ label: l.name, kind: "class", detail: counted(l.count) ? `label · ${counted(l.count)}` : "label", insertText: language ? quoteName(l.name) : l.name, sortText: `1${l.name}` }));
+    schema.labels.map((l) => ({ label: l.name, kind: "class", detail: counted(l.count) ? `label, ${counted(l.count)}` : "label", insertText: language ? quoteName(l.name) : l.name, sortText: `1${l.name}` }));
   const types = (): Completion[] =>
-    schema.relTypes.map((r) => ({ label: r.name, kind: "interface", detail: counted(r.count) ? `relationship · ${counted(r.count)}` : "relationship", insertText: language ? quoteName(r.name) : r.name, sortText: `1${r.name}` }));
+    schema.relTypes.map((r) => ({ label: r.name, kind: "interface", detail: counted(r.count) ? `relationship, ${counted(r.count)}` : "relationship", insertText: language ? quoteName(r.name) : r.name, sortText: `1${r.name}` }));
   const properties = (): Completion[] => ctx.propertyKeys.map((k) => ({ label: k, kind: "property", detail: "property", insertText: language ? quoteName(k) : k, sortText: `1${k}` }));
 
   if (language === null) return [...labels(), ...types()];

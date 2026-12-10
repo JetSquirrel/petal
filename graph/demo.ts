@@ -3,7 +3,7 @@
  * Petal sends to Neo4j, so everything but raw Cypher works without a server.
  */
 import { demoGraph, type DemoNode } from "./demoData";
-import { fromPlain, valueText, type DbNode, type DbRel, type GraphResult, type Value } from "./model";
+import { fromPlain, containsText, type DbNode, type DbRel, type GraphResult, type Value } from "./model";
 import {
   SourceError,
   type Direction,
@@ -242,7 +242,3 @@ export function cypherWrite(statement: string): string | null {
   return m ? m[1].toUpperCase().replace(/\s+/g, " ") : null;
 }
 
-function containsText(n: DbNode, term: string): boolean {
-  const t = term.toLowerCase();
-  return Object.values(n.properties).some((v) => v.type !== "Null" && valueText(v).toLowerCase().includes(t));
-}

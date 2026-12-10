@@ -97,6 +97,12 @@ export function valueText(v: Value): string {
   }
 }
 
+/** Whether any property of `n` contains `words`, ignoring case: the text filter of sources that can't run it in a query. */
+export function containsText(n: DbNode, words: string): boolean {
+  const t = words.toLowerCase();
+  return Object.values(n.properties).some((v) => v.type !== "Null" && valueText(v).toLowerCase().includes(t));
+}
+
 function formatFloat(n: number): string {
   if (!Number.isFinite(n)) return String(n);
   if (Number.isInteger(n)) return `${n}.0`;

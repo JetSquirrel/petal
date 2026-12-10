@@ -14,7 +14,7 @@
  */
 import { connect as connectSocket, type WebSocketConnection } from "websocket";
 import { orient } from "./cypher";
-import { fromPlain, valueText, type DbNode, type DbRel, type GraphResult, type Value } from "./model";
+import { fromPlain, containsText, type DbNode, type DbRel, type GraphResult, type Value } from "./model";
 import {
   EMPTY_SCHEMA,
   SourceError,
@@ -525,11 +525,6 @@ export function gremlinEndpoint(input: string): string {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-
-function containsText(n: DbNode, term: string): boolean {
-  const t = term.toLowerCase();
-  return Object.values(n.properties).some((v) => v.type !== "Null" && valueText(v).toLowerCase().includes(t));
-}
 
 export class GremlinSource implements GraphSource {
   readonly kind = "gremlin" as const;

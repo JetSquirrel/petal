@@ -71,7 +71,7 @@ export function SchemaWorkspace() {
         <View class="min-w-0 flex-1 gap-0.5">
           <Text class="text-base font-semibold text-foreground">Schema</Text>
           <Text class="text-xs text-muted-foreground tabular-nums">
-            {`${labels().length} ${labelsTitle().toLowerCase()} · ${types().length} ${rdf() ? "predicates" : "relationship types"} · ${patterns().length} patterns`}
+            {`${labels().length} ${labelsTitle().toLowerCase()}, ${types().length} ${rdf() ? "predicates" : "relationship types"}, ${patterns().length} patterns`}
           </Text>
         </View>
         <Button

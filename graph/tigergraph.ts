@@ -18,7 +18,7 @@
  *   server for one (`POST /gsql/v1/tokens`) with the same user.
  */
 import { orient } from "./cypher";
-import { asNumber, plainProps, valueText, type DbNode, type DbRel, type GraphResult, type Table, type Value } from "./model";
+import { asNumber, plainProps, containsText, type DbNode, type DbRel, type GraphResult, type Table, type Value } from "./model";
 import { EMPTY_SCHEMA, SourceError, type Direction, type ExpandOptions, type GraphSource, type NeighborhoodEntry, type Schema, type SearchSpec } from "./source";
 
 export interface TigerGraphConnection {
@@ -276,11 +276,6 @@ export function tigerPattern(spec: Extract<SearchSpec, { kind: "pattern" }>, lim
 
 // ---------------------------------------------------------------------------------------------------------
 // The source
-
-function containsText(n: DbNode, words: string): boolean {
-  const t = words.toLowerCase();
-  return Object.values(n.properties).some((v) => v.type !== "Null" && valueText(v).toLowerCase().includes(t));
-}
 
 async function inParallel<T, R>(items: T[], fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);

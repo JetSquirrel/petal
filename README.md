@@ -24,10 +24,10 @@ cargo build --release --manifest-path hawdb-helper/Cargo.toml   # HawDB for `nsh
 cargo test --manifest-path hawdb-helper/Cargo.toml -- --ignored --nocapture   # print which Cypher forms HawDB accepts
 ```
 
-nsh-graph is an nshm from crates.io (`nsh.json` → `"dependencies"`, pinned in `nsh.lock`; `nsh upgrade nsh-graph`
+nsh-graph is an nshm from crates.io (`nsh.json` → `"dependencies"`, pinned in `nsh.lock`; `nsh update nsh-graph`
 updates it). The Rust crate (`Cargo.toml`, `src/`) is declared in `nsh.json` (`"rust": "."`). Development builds run
 the HawDB helper built from this checkout (`hawdb-helper/target/release`), so build it once before `nsh run` or
-`nsh test`. That takes a few minutes. Petal needs nsh 0.7 or later (`nsh update stable`).
+`nsh test`. That takes a few minutes. Petal needs nsh 0.9 or later (`nsh upgrade stable`).
 
 `nsh.json` grants what Petal uses: the network to any host (it connects to the databases you give it), the
 clipboard, the menu bar and status bar, the file picker, and files in its data folder (saved scenes) and in
@@ -342,8 +342,9 @@ hawdb-helper/         `petal-hawdb`, the HawDB program the desktops download (a 
                       pin.sh; .github/workflows/hawdb-helper.yml releases it
 ui/                   Petal's own styled components (Button, IconButton, TextField, Segmented, Popover, Icon, …)
 components/           the screens' parts: SearchBar, PerspectivePanel, Scene, SceneTable, ScenesMenu, Inspector,
-                      Notebook, ConnectDialog, McpDialog, Header
-store/                state and actions: app.ts (connections, search, expand, saved scenes), scene.ts (contents
+                      Notebook, QueryHistory, SchemaWorkspace, ConnectDialog, McpDialog, Header
+store/                state and actions: app.ts (search, expand, saved scenes), connections.ts (saved
+                      connections), scene.ts (contents
                       and undo), perspective.ts (category styles), sceneGraph.ts (what the canvas draws),
                       sceneTable.ts (the table's rows, filter, sort, CSV and JSON), files.ts (exports, the file
                       picker, the data folder), savedScenes.ts (saved scenes
@@ -351,9 +352,11 @@ store/                state and actions: app.ts (connections, search, expand, sa
 mcp/                  MCP with no UI: protocol.ts (JSON-RPC over Streamable HTTP, the token and origin checks) and
                       tools.ts (the tools, and the check for queries that write)
 graph/                data access, with no UI: model.ts, source.ts (the GraphSource interface), phrase.ts (search
-                      phrases and suggestions), and one module per database: neo4j.ts and cypher.ts, neptune.ts (openCypher
+                      phrases and suggestions), queryLang.ts (the notebook editor's tokens and completions), and one module per database: neo4j.ts and cypher.ts, neptune.ts (openCypher
                       over HTTPS and SigV4), memgraph.ts and puppygraph.ts (Bolt), tigergraph.ts (GSQL server and REST++), nebula.ts
-                      (gateway client and nGQL), hawdb.ts (HawDB's Cypher subset), demo.ts and demoData.ts
+                      (gateway client and nGQL), gremlin.ts (Gremlin servers), sparql.ts (SPARQL endpoints), hawdb.ts (HawDB's
+                      Cypher subset) with hawdbHelper.ts (finding and downloading `petal-hawdb`) and encoded.ts (its rows),
+                      demo.ts and demoData.ts
 ```
 
 The UI never writes queries. Every question goes through `GraphSource` (`search`, `expand`, `relationshipsAmong`,
@@ -370,8 +373,8 @@ decides. A request TSX doesn't answer within two minutes gets a 504.
 ## Tests
 
 `graph/graph.test.ts` covers phrase parsing and suggestions; the Cypher, nGQL, HawDB, PuppyGraph and TigerGraph statements; address mapping;
-decoding of Neo4j's typed JSON, the gateway's rows and HawDB's rows; and the demo database. `App.test.tsx` drives the
-app itself. It covers searching, the suggestion list, undo, hiding categories, selecting and expanding a node, and a
+decoding of Neo4j's typed JSON, the gateway's rows and HawDB's rows; and the demo database. `appTests.tsx` drives the
+app itself, once as a Windows app (`App.test.tsx`) and once as a macOS app (`AppMac.test.tsx`). It covers searching, the suggestion list, undo, hiding categories, selecting and expanding a node, and a
 narrow window. It connects to a Neo4j server and a NebulaGraph gateway that the test plays, including wrong
 passwords. It also opens a real HawDB (the helper built from this checkout), loads the demo graph into it, and
 explores it. In notebook mode it runs
