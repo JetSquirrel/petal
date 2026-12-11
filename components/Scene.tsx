@@ -23,6 +23,8 @@ export function Scene() {
   const store = useStore();
   const data = computed(() => sceneGraphData(store.scene.nodes(), store.scene.rels(), store.perspective, colorScheme(), store.places()));
   const empty = () => store.scene.nodes().size === 0;
+  /** The nodes drawn: those of hidden categories are in the data, marked hidden. */
+  const shownNodes = () => data().nodes.reduce((n, node) => (node.hidden ? n : n + 1), 0);
 
   const onContextMenu = (target: HitTarget<DbNode, DbRel>, e: { pagePosition: { x: number; y: number } }) => {
     if (!desktopMenus) return;
@@ -59,7 +61,7 @@ export function Scene() {
   
         <View class="absolute left-4 top-3 pointer-events-none">
           <Text class="text-xs text-muted-foreground tabular-nums" testID="scene-stats">
-            {`${data().nodes.length} ${data().nodes.length === 1 ? "node" : "nodes"}, ${data().edges.length} ${
+            {`${shownNodes()} ${shownNodes() === 1 ? "node" : "nodes"}, ${data().edges.length} ${
               data().edges.length === 1 ? "relationship" : "relationships"
             }`}
           </Text>
