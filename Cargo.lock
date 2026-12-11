@@ -1712,9 +1712,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-graph"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d41ee0a7d38834c42cf0c8536743b9b2ea57f781ad75353123bd4b78bcf25502"
+checksum = "b5970f288662d694a635f03b19236077ebe1d35193eac48e23a5a13fd3e3da69"
 dependencies = [
  "nsh-core",
 ]

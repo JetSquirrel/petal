@@ -1,6 +1,7 @@
 /**
  * What the canvas draws: the scene's nodes and relationships through the perspective (category colors,
- * captions, sizes, hidden categories and types). nsh-graph diffs it by id, so positions survive.
+ * captions, sizes, hidden categories and types). nsh-graph diffs it by id, so positions survive; nodes of a
+ * hidden category stay in it, marked hidden, so they keep their place and pin until they are shown again.
  */
 import type { GraphData, GraphEdge, GraphNode } from "nsh-graph";
 import { nodeCaption, type DbNode, type DbRel } from "../graph/model";
@@ -20,8 +21,7 @@ export function sceneGraphData(
   for (const n of nodes.values()) {
     const category = perspective.categoryOf(n);
     const style = perspective.style(category);
-    if (style.hidden) continue;
-    shown.add(n.id);
+    if (!style.hidden) shown.add(n.id);
     const place = places?.[n.id];
     outNodes.push({
       ...(place ? { x: place[0], y: place[1] } : {}),
@@ -31,6 +31,7 @@ export function sceneGraphData(
       color: paletteColor(style.color, scheme),
       size: style.size === "auto" ? undefined : SIZE_RADIUS[style.size],
       data: n,
+      ...(style.hidden ? { hidden: true } : {}),
     });
   }
   const outEdges: GraphEdge<DbRel>[] = [];

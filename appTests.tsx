@@ -78,6 +78,48 @@ export function appTests(platform: "windows" | "macos") {
     expect(stats(app.texts())).toBe(before);
   });
 
+  test("a node of a hidden category comes back where it was, pinned, and is saved with the scene", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("id:example-Person");
+    await app.type("id:search", "Lattice");
+    await app.submit("id:search");
+    await app.waitFor("text:Added 1 node.");
+    await app.wait(400);
+    await app.drag("id:scene", {}); // lands on the middle, where the one node is: a tap
+    await app.waitFor("id:pin");
+    await app.press("id:pin");
+    await app.clear("id:search");
+    await app.type("id:search", "Person");
+    await app.submit("id:search");
+    await app.waitUntil(() => stats(app.texts()).startsWith("31 nodes"), { timeout: 8000 });
+    await app.wait(1000);
+
+    /** The pinned node's saved place, as Copy scene writes the layout. */
+    const pinnedPlace = async () => {
+      if (!app.shows("id:scene-copy")) await app.press("id:scenes-open");
+      await app.waitFor("id:scene-copy");
+      await app.press("id:scene-copy");
+      await app.waitUntil(() => (app.clipboard() ?? "").includes("petal-scene/1"));
+      const layout: Record<string, number[]> = JSON.parse(app.clipboard()!).layout;
+      await app.press("id:scenes-open"); // closes the menu
+      expect(Object.keys(layout)).toHaveLength(31); // hidden nodes too
+      const pinned = Object.values(layout).filter((p) => p[2] === 1);
+      expect(pinned).toHaveLength(1);
+      return pinned[0];
+    };
+    const before = await pinnedPlace();
+
+    await app.press("id:sidebar-tab-styles");
+    await app.press("id:category-eye-Project");
+    expect(stats(app.texts())).toMatch(/^30 nodes, /);
+    await app.wait(1000); // the layout makes room
+    expect(await pinnedPlace()).toEqual(before);
+    await app.press("id:category-eye-Project");
+    expect(stats(app.texts())).toMatch(/^31 nodes, /);
+    await app.wait(1000);
+    expect(await pinnedPlace()).toEqual(before);
+  });
+
   test("sidebar tabs separate the database catalog, query history, and graph styles", async () => {
     const app = await open("./App.tsx", {
       ...DESKTOP,
