@@ -3,10 +3,10 @@
   "packages": [
     {
       "name": "nsh-graph",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "source": "crates.io",
-      "checksum": "sha256-b5970f288662d694a635f03b19236077ebe1d35193eac48e23a5a13fd3e3da69",
-      "dir": "nsh-graph/0.6.0",
+      "checksum": "sha256-5e4ad5f5ec03f1b40b23b93af24f49da0158ac0fbb74509499ccf57f220fda95",
+      "dir": "nsh-graph/0.7.0",
       "module": "nsh-graph/native",
       "exports": {
         "nsh-graph": "src/index.ts",
