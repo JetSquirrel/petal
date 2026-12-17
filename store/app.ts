@@ -153,23 +153,24 @@ export function createAppStore(options: AppStoreOptions = {}) {
     }, tone === "error" ? 7000 : 3500);
   }
 
-  async function restore() {
+  /** What Petal kept under `key`; undefined without one, or when it is damaged. Each entry is read on its own, so a damaged one loses only itself. */
+  async function kept(key: string): Promise<unknown> {
     try {
-      const [s, r, c, old] = await Promise.all([
-        Storage.getItem(SETTINGS_KEY),
-        Storage.getItem(RECENT_KEY),
-        Storage.getItem(CONNECTIONS_KEY),
-        Storage.getItem(OLD_CONNECTION_KEY),
-      ]);
-      if (s) settings.set({ ...DEFAULT_SETTINGS, ...JSON.parse(s) });
-      if (r) recent.set(JSON.parse(r));
-      if (c) connections.set(JSON.parse(c));
-      else if (old) {
-        setConnections(migrateRemembered(JSON.parse(old)));
-        Storage.removeItem(OLD_CONNECTION_KEY).catch(() => {});
-      }
+      const raw = await Storage.getItem(key);
+      return raw ? JSON.parse(raw) : undefined;
     } catch {
-      // damaged entries fall back to the defaults
+      return undefined;
+    }
+  }
+
+  async function restore() {
+    const [s, r, c, old] = await Promise.all([kept(SETTINGS_KEY), kept(RECENT_KEY), kept(CONNECTIONS_KEY), kept(OLD_CONNECTION_KEY)]);
+    if (s && typeof s === "object") settings.set({ ...DEFAULT_SETTINGS, ...s });
+    if (Array.isArray(r)) recent.set(r.filter((phrase) => typeof phrase === "string"));
+    if (Array.isArray(c)) connections.set(c.filter((entry) => typeof entry?.id === "string" && typeof entry.settings?.kind === "string"));
+    else if (old) {
+      setConnections(migrateRemembered(old));
+      Storage.removeItem(OLD_CONNECTION_KEY).catch(() => {});
     }
   }
 

@@ -40,16 +40,23 @@ export function paletteColor(slot: number, scheme: "light" | "dark" = colorSchem
 
 export function createPerspective() {
   const state = signal<Perspective>(empty());
+  /** Where `state` is kept; null while another database's is loading, so nothing is saved under the wrong one. */
   let storageKey: string | null = null;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let loads = 0;
+
+  /** Saves a change still waiting for its timer. */
+  const flush = () => {
+    if (saveTimer === undefined) return;
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+    if (storageKey) Storage.setItem(storageKey, JSON.stringify(state())).catch(() => {});
+  };
 
   const save = () => {
     if (!storageKey) return;
     clearTimeout(saveTimer);
-    const key = storageKey;
-    saveTimer = setTimeout(() => {
-      Storage.setItem(key, JSON.stringify(state())).catch(() => {});
-    }, 300);
+    saveTimer = setTimeout(flush, 300);
   };
 
   const change = (fn: (p: Perspective) => Perspective) => {
@@ -59,14 +66,19 @@ export function createPerspective() {
 
   /** Loads the perspective Petal kept for a database (`source.key`). */
   async function load(sourceKey: string) {
-    storageKey = `perspective:${sourceKey}`;
+    flush();
+    const load = ++loads;
+    const key = `perspective:${sourceKey}`;
+    storageKey = null;
     let loaded = empty();
     try {
-      const raw = await Storage.getItem(storageKey);
+      const raw = await Storage.getItem(key);
       if (raw) loaded = { ...empty(), ...(JSON.parse(raw) as Perspective) };
     } catch {
       // a damaged entry starts over
     }
+    if (load !== loads) return;
+    storageKey = key;
     state.set(loaded);
   }
 

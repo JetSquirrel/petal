@@ -512,6 +512,23 @@ export function appTests(platform: "windows" | "macos") {
     expect(JSON.parse(app.storage().mcp).enabled).toBe(false);
   });
 
+  const oneConnection = JSON.stringify([{ id: "c1", name: "Movies", settings: { kind: "neo4j", url: "localhost:7474", user: "neo4j", database: "movies" } }]);
+  for (const [key, value] of [["settings", "{oops"], ["recent", "{oops"], ["recent", "null"]] as const) {
+    test(`a damaged ${key} entry (${value}) leaves the saved connections`, async () => {
+      const app = await open("./App.tsx", { ...DESKTOP, storage: { connections: oneConnection, [key]: value } });
+      await app.waitFor("id:example-Person");
+      await app.press("id:connection");
+      await app.waitFor("id:saved-c1");
+    });
+  }
+
+  test("Petal starts with no connections when their entry is damaged", async () => {
+    const app = await open("./App.tsx", { ...DESKTOP, storage: { connections: "null" } });
+    await app.waitFor("id:example-Person");
+    await app.press("id:connection");
+    await app.waitFor("id:connect-dialog");
+  });
+
   // --- A Neo4j server played by the test ----------------------------------------------------------------
 
   const str = (v: string) => ({ $type: "String", _value: v });
