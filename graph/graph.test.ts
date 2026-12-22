@@ -420,7 +420,8 @@ test("reads GraphSON 3: elementMap vertices and edges, references, typed values"
 
 // --- Amazon Neptune ---------------------------------------------------------------------------------------
 
-import { fromNeptune, joinSecret, neptuneBase, regionOf, signV4, splitSecret } from "./neptune";
+import { IriNames } from "./iriNames";
+import { analyticsOf, fromNeptune, joinSecret, neptuneBase, regionOf, shortenNames, signV4, splitSecret } from "./neptune";
 import { neighborhoodStatement, relationshipsAmongStatement } from "./cypher";
 
 test("signs requests as AWS's Signature Version 4 test suite has them", () => {
@@ -449,6 +450,43 @@ test("maps Neptune endpoints, Regions and credentials", () => {
   expect(regionOf("https://localhost:8182")).toBe(null);
   expect(splitSecret(joinSecret("secret", "token"))).toEqual({ secret: "secret", sessionToken: "token" });
   expect(splitSecret(joinSecret("secret", ""))).toEqual({ secret: "secret", sessionToken: "" });
+});
+
+test("tells Neptune Analytics endpoints from Neptune Database's", () => {
+  const host = "g-abc1234567.us-east-1.neptune-graph.amazonaws.com";
+  expect(neptuneBase(host)).toBe(`https://${host}`);
+  expect(neptuneBase(`https://${host}:443/queries`)).toBe(`https://${host}`);
+  expect(() => neptuneBase(`http://${host}`)).toThrow();
+  expect(analyticsOf(`https://${host}`)).toEqual({ graphId: "g-abc1234567", region: "us-east-1" });
+  expect(analyticsOf("https://my-db.cluster-abc.us-east-1.neptune.amazonaws.com:8182")).toBe(null);
+  expect(analyticsOf(`https://${host}.evil.com`)).toBe(null);
+});
+
+test("shortens IRIs to prefixed names, and writes them in full in a query", () => {
+  const names = new IriNames();
+  const concept = "http://www.w3.org/2004/02/skos/core#Concept";
+  expect(names.short(concept)).toBe("skos:Concept");
+  expect(names.full("skos:Concept")).toBe(concept);
+  expect(names.short("https://example.com/x#Y")).toBe("https://example.com/x#Y");
+  // A local part that isn't a plain name wouldn't read back.
+  expect(names.short("https://schema.org/a/b")).toBe("https://schema.org/a/b");
+  // Only backticked names change, not strings, comments or plain labels.
+  expect(names.expand("MATCH (n:`skos:Concept`:Person {a: '`skos:Concept`'}) // `skos:Concept`\nRETURN n.`ex:x`")).toBe(
+    `MATCH (n:\`${concept}\`:Person {a: '\`skos:Concept\`'}) // \`skos:Concept\`\nRETURN n.\`ex:x\``,
+  );
+  // A graph that has a label literally called `skos:Concept` keeps the two apart.
+  names.note(["skos:Concept"]);
+  expect(names.short(concept)).toBe(concept);
+  expect(names.full("skos:Concept")).toBe("skos:Concept");
+});
+
+test("shortens the names in Neptune Analytics' results, and captions nodes with them", () => {
+  const node = { "~id": "a", "~entityType": "node", "~labels": ["http://aws.amazon.com/neptune/memory/vocab#Project"], "~properties": { "http://purl.org/dc/terms/created": "2026", "http://www.w3.org/2000/01/rdf-schema#label": "payments" } };
+  const res = fromNeptune(shortenNames({ results: [{ n: [node], "n.`http://purl.org/dc/terms/created`": "2026" }] }, new IriNames()));
+  expect(res.fields).toEqual(["n", "n.`dcterms:created`"]);
+  expect(res.nodes[0].labels).toEqual(["memory:Project"]);
+  expect(Object.keys(res.nodes[0].properties)).toEqual(["dcterms:created", "rdfs:label"]);
+  expect(nodeCaption(res.nodes[0])).toBe("payments");
 });
 
 test("writes Neptune's openCypher: id() for IDs, toString() in text filters", () => {

@@ -6,7 +6,7 @@ import type { GremlinConnection } from "../graph/gremlin";
 import type { MemgraphConnection } from "../graph/memgraph";
 import type { NebulaConnection } from "../graph/nebula";
 import type { Neo4jConnection } from "../graph/neo4j";
-import type { NeptuneConnection } from "../graph/neptune";
+import { analyticsOf, type NeptuneConnection } from "../graph/neptune";
 import type { PuppyGraphConnection } from "../graph/puppygraph";
 import type { TigerGraphConnection } from "../graph/tigergraph";
 import type { SparqlConnection } from "../graph/sparql";
@@ -105,6 +105,9 @@ export function addressOf(s: ConnectionSettings): string {
       return s.graph ? `${host(s.url)}/${s.graph}` : host(s.url);
     case "neptune": {
       // `my-db.cluster-xxxx.us-east-1.neptune.amazonaws.com:8182` → `my-db (us-east-1)`
+      // `g-xxxxxxxxxx.us-east-1.neptune-graph.amazonaws.com` → `g-xxxxxxxxxx (us-east-1)`
+      const analytics = analyticsOf(s.url.trim());
+      if (analytics) return `${analytics.graphId} (${analytics.region})`;
       const m = /^([^.]+)\.[^.]+\.([a-z0-9-]+)\.neptune\.amazonaws\.com/i.exec(host(s.url));
       return m ? `${m[1]} (${m[2]})` : host(s.url).replace(/:8182$/, "");
     }

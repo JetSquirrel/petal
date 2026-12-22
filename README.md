@@ -197,6 +197,20 @@ and relationships; past that, counts are left out. Integers past 2^53 lose preci
 JSON numbers. To use Gremlin on Neptune instead, the Gremlin driver reaches it over `https://…:8182/gremlin`, without
 IAM signing.
 
+#### Neptune Analytics
+
+The same connection opens a Neptune Analytics graph: give Petal its endpoint,
+`https://g-xxxxxxxxxx.us-east-1.neptune-graph.amazonaws.com`. Petal then queries it with `POST /queries` and signs for
+the service `neptune-graph`.
+
+- **Access key.** Always needed, with the `neptune-graph:ReadDataViaQuery` permission (and `WriteDataViaQuery` or
+  `DeleteDataViaQuery` for queries that write).
+- **Network.** A graph with public connectivity can be reached from anywhere. Otherwise connect from its VPC.
+- **IRIs.** RDF data, and the graphs of [NeptuneMemory](https://github.com/aws/neptune-memory), name labels,
+  relationship types and properties with IRIs. Petal shows those of well-known vocabularies in short, such as
+  `skos:Concept` or `memory:Episode`. In a query, write the short name in backticks (``MATCH (n:`memory:Episode`)``)
+  and Petal sends the IRI; the full IRI works too. The prefixes are in `graph/iriNames.ts`.
+
 ### PuppyGraph
 
 [PuppyGraph](https://www.puppygraph.com) queries relational tables and data lakes as a graph, with no copy into a
@@ -353,7 +367,7 @@ mcp/                  MCP with no UI: protocol.ts (JSON-RPC over Streamable HTTP
                       tools.ts (the tools, and the check for queries that write)
 graph/                data access, with no UI: model.ts, source.ts (the GraphSource interface), phrase.ts (search
                       phrases and suggestions), queryLang.ts (the notebook editor's tokens and completions), and one module per database: neo4j.ts and cypher.ts, neptune.ts (openCypher
-                      over HTTPS and SigV4), memgraph.ts and puppygraph.ts (Bolt), tigergraph.ts (GSQL server and REST++), nebula.ts
+                      over HTTPS and SigV4) with iriNames.ts (short names for IRIs), memgraph.ts and puppygraph.ts (Bolt), tigergraph.ts (GSQL server and REST++), nebula.ts
                       (gateway client and nGQL), gremlin.ts (Gremlin servers), sparql.ts (SPARQL endpoints), hawdb.ts (HawDB's
                       Cypher subset) with hawdbHelper.ts (finding and downloading `petal-hawdb`) and encoded.ts (its rows),
                       demo.ts and demoData.ts

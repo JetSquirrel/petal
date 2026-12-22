@@ -18,7 +18,7 @@ import gremlinLogo from "../assets/databases/gremlin.png";
 import hawdbLogo from "../assets/databases/hawdb.svg";
 import { DOWNLOAD_MB, missingMessage, type HawDbState } from "../graph/hawdbHelper";
 import { boltAvailable, isBoltAddress, withProtocol, type Neo4jProtocol } from "../graph/neo4j";
-import { joinSecret, splitSecret } from "../graph/neptune";
+import { analyticsOf, joinSecret, splitSecret } from "../graph/neptune";
 import { useStore } from "../store/app";
 import { addressOf, defaultSettings, toForm, type ConnectionSettings, type DriverKind, type SavedConnection } from "../store/connections";
 import { Button, Field, Icon, IconButton, Row, SectionTitle, Segmented, Separator, Switch, TextField } from "../ui";
@@ -119,7 +119,7 @@ const DRIVERS: Driver[] = [
     kind: "neptune",
     name: "Amazon Neptune",
     logo: neptuneLogo,
-    blurb: "Neptune Database over openCypher, with IAM authentication or without.",
+    blurb: "Neptune Database and Neptune Analytics, over openCypher.",
     group: "server",
     password: true,
     awsSecret: true,
@@ -128,13 +128,16 @@ const DRIVERS: Driver[] = [
         {
           key: "url",
           label: "Endpoint",
-          description: "https://…neptune.amazonaws.com:8182, the cluster's or an instance's. Reached only inside its VPC.",
+          description: (value) =>
+            analyticsOf(value("url").trim())
+              ? "A Neptune Analytics graph. Outside its VPC it needs public connectivity."
+              : "https://…neptune.amazonaws.com:8182 for a cluster, reached only inside its VPC, or https://g-….neptune-graph.amazonaws.com for Neptune Analytics",
           testID: "connect-neptune-url",
           autoComplete: "url",
         },
       ],
       [
-        { key: "accessKeyId", label: "Access key ID", description: "Empty when IAM authentication is off", testID: "connect-neptune-key" },
+        { key: "accessKeyId", label: "Access key ID", description: (value) => (analyticsOf(value("url").trim()) ? "Always needed by Neptune Analytics" : "Empty when IAM authentication is off"), testID: "connect-neptune-key" },
         { key: "region", label: "Region", description: "Empty to read it from the endpoint", testID: "connect-neptune-region" },
       ],
     ],
