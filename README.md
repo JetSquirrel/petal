@@ -4,8 +4,8 @@
 
 Petal is a graph database IDE for **Neo4j**, **Memgraph**, **PuppyGraph**, **TigerGraph**, **Amazon Neptune**,
 **NebulaGraph**, Gremlin servers, **HawDB**, and **SPARQL** endpoints. It is a [Native Shell (NSH)](https://nsh.dev) app written in TSX, with
-a small Rust crate, and it draws the graph with [nsh-graph](../nsh-graph). It runs as a native app on Windows, macOS
-and Linux, and on the web (without HawDB). On the desktops HawDB is a separate program that Petal downloads the first
+a small Rust crate, and it draws the graph with [nsh-graph](https://github.com/JetSquirrel/nsh-graph). It runs as a native app on
+Windows, macOS and Linux, and on the web (without HawDB, Memgraph and PuppyGraph, which need the desktop apps). On the desktops HawDB is a separate program that Petal downloads the first
 time you use it, so it isn't part of the app's download.
 
 You search with phrases instead of queries, bring in neighbors one double-click at a time, and set how each category
@@ -20,6 +20,7 @@ nsh run                 # this desktop
 nsh run --target web    # in a browser
 nsh test                # headless tests
 nsh check               # type check (builds the Rust crate first)
+cargo test              # the Rust crate: Bolt, HawDB and the MCP endpoint
 cargo build --release --manifest-path hawdb-helper/Cargo.toml   # HawDB for `nsh run` and `nsh test`
 cargo test --manifest-path hawdb-helper/Cargo.toml -- --ignored --nocapture   # print which Cypher forms HawDB accepts
 ```
@@ -39,6 +40,9 @@ Downloads (exports).
 images (`.dmg`), and Debian and Ubuntu packages (`.deb`) for x86-64 and ARM64. The release also includes portable
 archives, a static web bundle, and SHA-256 checksum files. The macOS apps use ad hoc signing. The Linux builds
 target Ubuntu 24.04 with GTK 4 and WebKitGTK 6.0.
+
+This README describes the main branch, which is ahead of 0.2.0: the Schema workspace and SPARQL endpoints, for example,
+aren't in that release. Run Petal from a checkout to use them.
 
 ## What it does
 
@@ -80,7 +84,8 @@ target Ubuntu 24.04 with GTK 4 and WebKitGTK 6.0.
 - **Sidebar.** **Overview** lists the database's labels and relationship types, with counts where available. Select
   an item to add its matches to the scene. **History** keeps each database's queries and can copy them or open them
   in a new Notebook tab for editing. **Styles** controls node colors, sizes and captions, and the visibility of
-  nodes and relationships. Petal remembers the perspective for each database.
+  nodes and relationships. Hidden nodes keep their places and pins, so they come back where they were. Petal remembers
+  the styles for each database.
 - **Inspector.** Labels, typed properties (Integer, Float, Date, List and so on), the node's ID, and copying the
   properties as JSON.
 - **Layouts.** Force, tree (hierarchical), circle and grid. Use pan, zoom and fit on the canvas, and toggle the
@@ -92,7 +97,7 @@ target Ubuntu 24.04 with GTK 4 and WebKitGTK 6.0.
 - **Notebook.** Open Notebook (Ctrl/⌘ + 2) to run a query or search phrase with **Run** or Ctrl/⌘ + Enter. Use **+**
   for a query tab with its own draft and results. **All runs** shows results from every tab. Each result can be
   viewed as a **Graph**, a **Table**, or **Raw** JSON and added to the scene. Use the frame's controls to edit, rerun,
-  fold, or close it. Petal remembers each database's frame queries and brings them back folded on the next
+  fold, or close it. The notebook holds up to 50 frames. Petal remembers each database's frame queries and brings them back folded on the next
   connection. The demo graph accepts search phrases and read-only Cypher.
   **Save** (Ctrl/⌘ + S) writes the notebook to a file in Downloads (`petal-notebook/1` JSON: each frame's query,
   author and view, one per line block so it diffs well, plus the kind of database it was written for). **Open…**
@@ -102,7 +107,7 @@ target Ubuntu 24.04 with GTK 4 and WebKitGTK 6.0.
   queries, look at your scene, and add to it and to your notebook. See [Assistants (MCP)](#assistants-mcp).
 - **Keyboard.** Ctrl/⌘ + K to search, + B to toggle the sidebar, + Z to undo, + 0 to fit, + O to connect,
   + 1, + 2 and + 3 for Explore, Notebook and Schema, + J to toggle the table, + Enter to run in the notebook, + S and
-  + Shift + O to save and open a notebook file.
+  + Shift + O to save and open a notebook file, + plus and + minus to zoom, + Shift + Backspace to clear the scene.
 
 ## Connecting
 
@@ -149,6 +154,32 @@ Petal talks to Neo4j over HTTP, with no driver or proxy, or over Bolt when the a
 
 The address can be `http://host:7474`, `https://xxxx.databases.neo4j.io`, or a Bolt URI. Petal needs Neo4j 5 or
 later, because it uses `elementId()` and `toStringOrNull()`.
+
+### Memgraph
+
+Petal talks to Memgraph over Bolt, the only protocol it speaks, so it needs the desktop apps. Give Petal:
+
+- **Address**: `bolt://host:7687`, or `bolt+s://…` for TLS (Memgraph Cloud). Petal adds `bolt://` and `:7687` if
+  they're missing.
+- **User** and **Password**: empty when authentication is off.
+- **Database**: empty for the default one.
+
+Memgraph keeps no count store, so Petal counts labels and relationship types by scanning the database when it reads the
+schema. Which labels a type joins comes from a sample of the relationships.
+
+### Gremlin servers
+
+The Gremlin driver reaches Apache TinkerPop's Gremlin Server and the databases that speak its protocol, such as
+JanusGraph, Apache HugeGraph and Amazon Neptune. Give Petal:
+
+- **Address**: `ws://host:8182/gremlin` or `wss://…` for WebSocket, which Gremlin Server speaks by default, or
+  `https://…:8182/gremlin` for HTTP (Neptune, or Gremlin Server with its HTTP channelizer).
+- **User** and **Password**: empty when authentication is off.
+- **Traversal source**: `g`, or the server's name for it (`__g_hugegraph` on HugeGraph).
+
+The schema is read from up to 200,000 vertices and 200,000 edges; past that, counts are left out. Which labels an edge
+joins comes from a sample of 2,000 edges. Text search reads up to 5,000 candidates and Petal filters them, so a label in
+the phrase helps. Petal stops waiting for a traversal after a minute.
 
 ### NebulaGraph
 
@@ -324,10 +355,11 @@ How Petal keeps the server safe:
 - **Web pages can't call it.** A request whose `Origin` isn't this computer, or whose `Host` isn't `localhost` or
   `127.0.0.1` (DNS rebinding), is refused.
 - **Queries that write are refused** unless you turn on **Allow queries that write**: Cypher's `CREATE`, `MERGE`,
-  `SET`, `DELETE`, `REMOVE`, `DROP`, `LOAD CSV` and procedures that aren't known to only read; nGQL's `INSERT`,
-  `UPDATE`, `DELETE` and the rest; Gremlin's `addV`, `addE`, `property` and `drop`. Petal finds them by reading
-  keywords (outside strings, quoted names and comments), so this stops mistakes, not a client set on writing. For
-  that, connect as a database user that can only read.
+  `INSERT`, `SET`, `DELETE`, `REMOVE`, `DROP`, `LOAD CSV` and the like, and procedures that aren't known to only read;
+  nGQL's `INSERT`, `UPDATE`, `DELETE` and the rest; Gremlin's `addV`, `addE`, `mergeV`, `mergeE`, `property` and `drop`,
+  and the graph's own `addVertex`, `addEdge` and `remove`; and anything but `SELECT`, `ASK`, `CONSTRUCT` and `DESCRIBE`
+  in SPARQL. Petal finds them by reading keywords (outside strings, quoted names and comments), so this stops mistakes,
+  not a client set on writing. For that, connect as a database user that can only read.
 
 The server needs sockets, so it is in the desktop apps, not the web build.
 
@@ -380,6 +412,9 @@ passwords. It also opens a real HawDB (the helper built from this checkout), loa
 explores it. In notebook mode it runs
 phrases and Cypher into frames, switches views, reruns, folds, closes and remembers frames, and adds a result to the
 scene. It turns the MCP server on and off.
+
+`store/` has tests of its own: the scene table and its CSV and JSON, saved scenes, notebook files, and styles kept per
+database. `graph/queryLang.test.ts` covers the notebook editor's colors and completions.
 
 `mcp/mcp.test.ts` covers the MCP protocol (initialize, tools, notifications, batches, errors), the token, origin and
 host checks, the write check across Cypher, nGQL and Gremlin, and each tool on the demo graph. `src/mcp_tests.rs`
