@@ -135,7 +135,8 @@ const CAPTION_KEYS = ["name", "title", "caption", "label", "displayName", "fullN
 export function defaultCaptionKey(props: Record<string, Value>): string | undefined {
   const keys = Object.keys(props);
   for (const k of CAPTION_KEYS) {
-    const hit = keys.find((x) => x.toLowerCase() === k.toLowerCase());
+    // `rdfs:label` names a node as `label` does.
+    const hit = keys.find((x) => x.toLowerCase() === k.toLowerCase()) ?? keys.find((x) => /^[a-z]+:([^/]+)$/.exec(x)?.[1].toLowerCase() === k.toLowerCase());
     if (hit && props[hit].type !== "Null") return hit;
   }
   return keys.find((k) => props[k].type === "String");

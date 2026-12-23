@@ -1099,6 +1099,57 @@ export function appTests(platform: "windows" | "macos") {
     expect(app.texts()).toContain("The cluster wants signed requests: it has IAM authentication on. Enter an access key and its secret.");
   });
 
+  // --- Neptune Analytics played by the test: ExecuteQuery, over a graph whose names are IRIs -----------------
+
+  const ANALYTICS = "https://g-abc1234567.us-east-1.neptune-graph.amazonaws.com";
+
+  test("connects to Neptune Analytics, shows IRIs in short and queries them in full", async () => {
+    const MEMORY = "http://aws.amazon.com/neptune/memory/vocab#";
+    const IN_SCOPE = `${MEMORY}inScope`;
+    const episode = { "~id": "e1", "~entityType": "node", "~labels": [`${MEMORY}Episode`], "~properties": { "http://purl.org/dc/terms/title": "Fixed auth" } };
+    const project = { "~id": "s1", "~entityType": "node", "~labels": [`${MEMORY}Project`], "~properties": { "http://www.w3.org/2000/01/rdf-schema#label": "payments" } };
+    const rel = { "~id": "r1", "~entityType": "relationship", "~start": "e1", "~end": "s1", "~type": IN_SCOPE, "~properties": {} };
+    const seen: string[] = [];
+    const ok = (results: unknown[]) => ({ body: { results } });
+    const network = {
+      [`POST ${ANALYTICS}/queries`]: (req: { headers: Record<string, string>; body?: string | null }) => {
+        const headers = Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k.toLowerCase(), v]));
+        if (!(headers.authorization ?? "").includes("/us-east-1/neptune-graph/aws4_request") || headers.graphidentifier !== "g-abc1234567") {
+          return { status: 403, body: { message: "Missing Authentication Token" } };
+        }
+        const { query, language } = JSON.parse(req.body ?? "{}");
+        if (language !== "OPEN_CYPHER") return { status: 400, body: { message: "language is required" } };
+        seen.push(query);
+        if (query === "RETURN 1 AS ok") return ok([{ ok: 1 }]);
+        if (query.includes("UNWIND labels(n) AS name")) return ok([{ name: `${MEMORY}Episode`, count: 1 }, { name: `${MEMORY}Project`, count: 1 }]);
+        if (query.includes("RETURN type(r) AS name")) return ok([{ name: IN_SCOPE, count: 1 }]);
+        if (query.includes("RETURN DISTINCT labels(a) AS f")) return ok([{ f: [`${MEMORY}Episode`], t: IN_SCOPE, e: [`${MEMORY}Project`] }]);
+        if (query.startsWith("MATCH p = ")) return ok([{ p: [episode, rel, project] }]);
+        if (query.startsWith("MATCH (a)-[r]->(b) WHERE id(a) IN $ids")) return ok([{ r: rel }]);
+        return { status: 400, body: { message: `Unexpected query: ${query}` } };
+      },
+    };
+    const app = await open("./App.tsx", { ...DESKTOP, network });
+    await app.waitFor("id:example-Person");
+    await app.press("id:connection");
+    await app.waitFor("id:connect-dialog");
+    await app.press("id:driver-neptune");
+    await app.type("id:connect-neptune-url", ANALYTICS);
+    await app.press("id:connect-submit");
+    await app.waitFor("text:Neptune Analytics wants every request signed. Enter an access key and its secret.");
+    await app.type("id:connect-neptune-key", "AKIDEXAMPLE");
+    await app.type("id:connect-password", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY");
+    await app.press("id:connect-submit");
+    await app.waitFor("text:Connected to g-abc1234567.us-east-1.neptune-graph.amazonaws.com.");
+    for (const t of ["memory:Episode", "memory:Project", "memory:inScope"]) expect(app.texts()).toContain(t);
+
+    await app.clear("id:search");
+    await app.type("id:search", "memory:Episode memory:inScope memory:Project");
+    await app.submit("id:search");
+    await app.waitFor("text:Added 2 nodes and 1 relationship.");
+    expect(seen).toContain(`MATCH p = (n0:\`${MEMORY}Episode\`)-[r0:\`${IN_SCOPE}\`]->(n1:\`${MEMORY}Project\`) RETURN p LIMIT 100`);
+  });
+
   // --- TigerGraph played by the test: the GSQL server's schema, REST++ and interpreted openCypher -----------
 
   const TIGER = "http://tg.test:14240";

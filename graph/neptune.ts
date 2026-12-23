@@ -1,5 +1,6 @@
 /**
- * Amazon Neptune Database over its openCypher HTTPS endpoint (`POST /openCypher`, engine 1.1.1 and later).
+ * Amazon Neptune over openCypher: Neptune Database's HTTPS endpoint (`POST /openCypher`, engine 1.1.1 and later),
+ * and Neptune Analytics' ExecuteQuery (`POST /queries`). The endpoint's name says which of the two it is.
  *
  * - **Authentication.** A cluster with IAM database authentication wants every request signed with
  *   Signature Version 4 (service `neptune-db`); Petal signs with an access key when one is given, and sends
@@ -11,17 +12,23 @@
  *   up to `SCHEMA_SCAN` elements, as for Gremlin servers.
  * - **Results.** Plain JSON: `{ results: [{ column: value }] }`, with nodes and relationships as maps of
  *   `~id`, `~entityType`, `~labels` / `~type`, `~start`, `~end` and `~properties`.
+ * - **Neptune Analytics.** Always signed (service `neptune-graph`), and reachable from outside its VPC when the
+ *   graph has public connectivity. Its graphs can hold RDF, whose names are IRIs: `iriNames.ts` shortens them.
  */
 import { expandStatement, neighborhoodStatement, relationshipsAmongStatement, searchStatement, type Statement } from "./cypher";
+import { IriNames } from "./iriNames";
 import { asNumber, fromPlain, plainProps, valueText, type DbNode, type DbRel, type GraphResult, type Value } from "./model";
 import { EMPTY_SCHEMA, SourceError, type ExpandOptions, type GraphSource, type NeighborhoodEntry, type Schema, type SearchSpec } from "./source";
 
 export interface NeptuneConnection {
-  /** The cluster or instance endpoint: `https://my-db.cluster-xxxx.us-east-1.neptune.amazonaws.com:8182`. */
+  /**
+   * The cluster or instance endpoint, `https://my-db.cluster-xxxx.us-east-1.neptune.amazonaws.com:8182`, or a
+   * Neptune Analytics graph's, `https://g-xxxxxxxxxx.us-east-1.neptune-graph.amazonaws.com`.
+   */
   url: string;
   /** Its AWS Region; empty to read it from the address. */
   region: string;
-  /** An IAM access key ID; empty when the cluster has IAM authentication off. */
+  /** An IAM access key ID; empty when the cluster has IAM authentication off (Neptune Analytics never has). */
   accessKeyId: string;
   /** The secret access key, then a session token on a line of its own for temporary credentials (`joinSecret`). */
   password: string;
@@ -29,7 +36,6 @@ export interface NeptuneConnection {
 
 export const SCHEMA_SCAN = 200_000;
 const TIMEOUT_MS = 60_000;
-const SERVICE = "neptune-db";
 
 /** The secret key and session token as one string: what Petal keeps for the session in place of a password. */
 export function joinSecret(secret: string, sessionToken: string): string {
@@ -41,7 +47,17 @@ export function splitSecret(password: string): { secret: string; sessionToken: s
   return at < 0 ? { secret: password.trim(), sessionToken: "" } : { secret: password.slice(0, at).trim(), sessionToken: password.slice(at + 1).trim() };
 }
 
-/** The endpoint's base: `https://` added when missing, port 8182 when none is given, no path. */
+/** The graph and Region a Neptune Analytics endpoint names (`g-….us-east-1.neptune-graph.amazonaws.com`), or null. */
+export function analyticsOf(base: string): { graphId: string; region: string } | null {
+  const host = base.replace(/^[a-z]+:\/\//i, "").replace(/[:/].*$/, "");
+  const m = /^(g-[a-z0-9]+)\.([a-z]+(?:-[a-z]+)+-\d+)\.neptune-graph\.amazonaws\.(?:com|com\.cn|eu)$/i.exec(host);
+  return m ? { graphId: m[1].toLowerCase(), region: m[2].toLowerCase() } : null;
+}
+
+/**
+ * The endpoint's base: `https://` added when missing and no path. Port 8182 when none is given, except on
+ * Neptune Analytics, which answers on HTTPS's own.
+ */
 export function neptuneBase(input: string): string {
   const url = input.trim();
   if (!url) throw new SourceError("Enter the cluster's endpoint.");
@@ -49,6 +65,10 @@ export function neptuneBase(input: string): string {
   if (!m) throw new SourceError(`${input} is not an address.`);
   const scheme = (m[1] ?? "https").toLowerCase();
   if (scheme !== "https" && scheme !== "http") throw new SourceError(`Neptune's openCypher endpoint is reached over https://, not ${scheme}://.`);
+  if (analyticsOf(m[2])) {
+    if (scheme !== "https") throw new SourceError("Neptune Analytics is reached over https://.");
+    return `https://${m[2].replace(/:443$/, "")}`;
+  }
   const host = /:\d+$/.test(m[2]) ? m[2] : `${m[2]}:8182`;
   return `${scheme}://${host}`;
 }
@@ -197,6 +217,30 @@ export function fromNeptune(json: any): RunResult {
   return { fields, rows, nodes: [...nodes.values()], rels: [...rels.values()] };
 }
 
+/** The answer with the labels, types, property keys and column headings that are IRIs shortened. */
+export function shortenNames(json: any, names: IriNames): any {
+  const each = (x: unknown, visit: (e: NeptuneElement) => void) => {
+    if (isElement(x)) visit(x);
+    else if (Array.isArray(x)) for (const v of x) each(v, visit);
+    else if (x && typeof x === "object") for (const v of Object.values(x)) each(v, visit);
+  };
+  each(json, (e) => names.note([...(e["~labels"] ?? []), ...(e["~type"] ? [e["~type"]] : []), ...Object.keys(e["~properties"] ?? {})]));
+  const rename = (x: unknown): unknown => {
+    if (isElement(x)) {
+      const out: NeptuneElement = { ...x };
+      if (x["~labels"]) out["~labels"] = x["~labels"].map((l) => names.short(l));
+      if (x["~type"]) out["~type"] = names.short(x["~type"]);
+      if (x["~properties"]) out["~properties"] = Object.fromEntries(Object.entries(x["~properties"]).map(([k, v]) => [names.short(k), v]));
+      return out;
+    }
+    if (Array.isArray(x)) return x.map(rename);
+    if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, rename(v)]));
+    return x;
+  };
+  if (!Array.isArray(json?.results)) return json;
+  return { results: json.results.map((row: Record<string, unknown>) => Object.fromEntries(Object.entries(row).map(([k, v]) => [names.shorten(k), rename(v)]))) };
+}
+
 /** The statements the schema is read with, each over at most `SCHEMA_SCAN` elements. */
 export const NEPTUNE_SCHEMA = {
   labels: `MATCH (n) WITH n LIMIT ${SCHEMA_SCAN} UNWIND labels(n) AS name RETURN name, count(*) AS count`,
@@ -212,6 +256,9 @@ export class NeptuneSource implements GraphSource {
   readonly label: string;
   readonly key: string;
   private schemaCache: Schema = EMPTY_SCHEMA;
+  /** The graph's ID on Neptune Analytics; null on Neptune Database. */
+  private readonly graphId: string | null;
+  private readonly names = new IriNames();
 
   private constructor(
     private readonly base: string,
@@ -220,6 +267,7 @@ export class NeptuneSource implements GraphSource {
   ) {
     this.label = base.replace(/^https?:\/\//, "").replace(/:8182$/, "");
     this.key = `neptune:${base}`;
+    this.graphId = analyticsOf(base)?.graphId ?? null;
   }
 
   /** Checks the endpoint and the credentials with `RETURN 1`. */
@@ -227,11 +275,13 @@ export class NeptuneSource implements GraphSource {
     const base = neptuneBase(conn.url);
     const keyId = conn.accessKeyId.trim();
     let creds: AwsCredentials | null = null;
+    const analytics = analyticsOf(base);
     let region = conn.region.trim();
+    if (analytics && !keyId) throw new SourceError("Neptune Analytics wants every request signed. Enter an access key and its secret.", "AUTH");
     if (keyId) {
       const { secret, sessionToken } = splitSecret(conn.password);
       if (!secret) throw new SourceError("Enter the secret access key of the access key.", "AUTH");
-      region ||= regionOf(base) ?? "";
+      region ||= analytics?.region ?? regionOf(base) ?? "";
       if (!region) throw new SourceError("Enter the cluster's Region: its address doesn't name one.");
       creds = { accessKeyId: keyId, secretAccessKey: secret, sessionToken: sessionToken || undefined };
     }
@@ -241,14 +291,23 @@ export class NeptuneSource implements GraphSource {
   }
 
   get endpoint(): string {
-    return `${this.base}/openCypher`;
+    return `${this.base}/${this.graphId ? "queries" : "openCypher"}`;
+  }
+
+  /** The service requests are signed for, whose name its IAM permissions start with. */
+  private get service(): string {
+    return this.graphId ? "neptune-graph" : "neptune-db";
   }
 
   async run(st: Statement): Promise<RunResult> {
-    const body = `query=${rfc3986(st.statement)}&parameters=${rfc3986(JSON.stringify(st.parameters))}`;
-    let headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" };
-    if (this.creds) headers = signV4({ method: "POST", url: this.endpoint, headers, body }, this.creds, this.region, SERVICE, new Date());
-    const res = await request(this.endpoint, { method: "POST", headers, body });
+    const body = this.graphId
+      ? JSON.stringify({ query: this.names.expand(st.statement), language: "OPEN_CYPHER", parameters: st.parameters })
+      : `query=${rfc3986(st.statement)}&parameters=${rfc3986(JSON.stringify(st.parameters))}`;
+    let headers: Record<string, string> = this.graphId
+      ? { "Content-Type": "application/json", Accept: "application/json", graphIdentifier: this.graphId }
+      : { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" };
+    if (this.creds) headers = signV4({ method: "POST", url: this.endpoint, headers, body }, this.creds, this.region, this.service, new Date());
+    const res = await request(this.endpoint, { method: "POST", headers, body }, !!this.graphId);
     const text = await res.text();
     let json: any = null;
     try {
@@ -257,7 +316,7 @@ export class NeptuneSource implements GraphSource {
       // not JSON: a proxy's page
     }
     if (!res.ok) throw this.failure(res.status, json, text);
-    return fromNeptune(json);
+    return fromNeptune(this.graphId ? shortenNames(json, this.names) : json);
   }
 
   private failure(status: number, json: any, text: string): SourceError {
@@ -266,8 +325,9 @@ export class NeptuneSource implements GraphSource {
     if (status === 403 || /AccessDenied|InvalidSignature|MissingAuthenticationToken|ExpiredToken|UnrecognizedClient/i.test(code)) {
       if (!this.creds) return new SourceError("The cluster wants signed requests: it has IAM authentication on. Enter an access key and its secret.", "AUTH");
       if (/expired/i.test(`${code} ${detail}`)) return new SourceError("The credentials have expired. Enter new ones.", "AUTH");
-      return new SourceError(`Neptune refused the credentials${detail ? `: ${detail}` : "."} Check the access key, its secret, the Region and the role's neptune-db permissions.`, "AUTH");
+      return new SourceError(`Neptune refused the credentials${detail ? `: ${detail}` : "."} Check the access key, its secret, the Region and the role's ${this.service} permissions.`, "AUTH");
     }
+    if (status === 404 && this.graphId) return new SourceError(`Neptune Analytics has no graph ${this.graphId} in ${this.region}${detail ? `: ${detail}` : "."}`, "HTTP_404");
     if (status === 404) return new SourceError(`No openCypher endpoint at ${this.endpoint}. Petal needs Neptune engine 1.1.1 or later.`, "HTTP_404");
     const msg = detail || (text ? text.slice(0, 200) : `The database answered ${status}.`);
     return new SourceError(msg.length > 400 ? `${msg.slice(0, 400)}…` : msg, code || `HTTP_${status}`);
@@ -278,6 +338,7 @@ export class NeptuneSource implements GraphSource {
       const res = await this.run({ statement, parameters: {} });
       const [name, count] = [res.fields.indexOf("name"), res.fields.indexOf("count")];
       const entries = res.rows.map((r) => ({ name: valueText(r[name]), count: asNumber(r[count]) ?? 0 }));
+      if (this.graphId) this.names.note(entries.map((e) => e.name));
       const exact = entries.reduce((a, e) => a + e.count, 0) < SCHEMA_SCAN;
       return entries
         .map((e) => ({ name: e.name, count: exact ? e.count : undefined }))
@@ -288,17 +349,21 @@ export class NeptuneSource implements GraphSource {
       counted(NEPTUNE_SCHEMA.types),
       this.run({ statement: NEPTUNE_SCHEMA.patterns, parameters: {} }).catch(() => ({ fields: [], rows: [] }) as unknown as RunResult),
     ]);
+    // Only now that every name is noted: one the graph holds in the short form keeps its IRI apart from it.
+    const shown = (name: string) => (this.graphId ? this.names.short(name) : name);
+    for (const entry of [...labels, ...relTypes]) entry.name = shown(entry.name);
     const [f, t, e] = ["f", "t", "e"].map((c) => sample.fields.indexOf(c));
     const seen = new Set<string>();
     const patterns: Schema["patterns"] = [];
     for (const row of sample.rows) {
-      const list = (v: Value) => (v.type === "List" ? v.value.map(valueText) : [valueText(v)]);
+      const list = (v: Value) => (v.type === "List" ? v.value.map(valueText) : [valueText(v)]).map(shown);
       for (const from of list(row[f])) {
         for (const to of list(row[e])) {
-          const key = `${from}|${valueText(row[t])}|${to}`;
+          const type = shown(valueText(row[t]));
+          const key = `${from}|${type}|${to}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          patterns.push({ from, type: valueText(row[t]), to });
+          patterns.push({ from, type, to });
         }
       }
     }
@@ -325,14 +390,14 @@ export class NeptuneSource implements GraphSource {
     const res = await this.run(neighborhoodStatement(id, "neptune"));
     const [type, out, count] = ["type", "outgoing", "count"].map((c) => res.fields.indexOf(c));
     return res.rows.map((r) => ({
-      type: valueText(r[type]),
+      type: this.graphId ? this.names.short(valueText(r[type])) : valueText(r[type]),
       direction: r[out]?.type === "Boolean" && r[out].value ? "out" : "in",
       count: asNumber(r[count]) ?? 0,
     }));
   }
 }
 
-async function request(url: string, init: RequestInit): Promise<Response> {
+async function request(url: string, init: RequestInit, analytics: boolean): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   const host = url.replace(/^[a-z]+:\/\//i, "").replace(/\/.*$/, "");
@@ -343,6 +408,7 @@ async function request(url: string, init: RequestInit): Promise<Response> {
       throw new SourceError(`Petal isn't allowed to reach ${e.resource ?? url}. Add its host to capabilities.network in nsh.json.`, "ERR_ACCESS_DENIED");
     }
     if (e?.name === "AbortError") throw new SourceError(`${host} didn't answer within ${TIMEOUT_MS / 1000} seconds.`, "TIMEOUT");
+    if (analytics) throw new SourceError(`Couldn't reach ${host}. Check the endpoint, that the graph is running, and that it has public connectivity (or connect from its VPC).`, "NETWORK");
     throw new SourceError(`Couldn't reach ${host}. Neptune answers only inside its VPC: check the endpoint, and connect from there, over a VPN or through a tunnel.`, "NETWORK");
   } finally {
     clearTimeout(timer);
