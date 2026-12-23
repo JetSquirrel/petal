@@ -330,6 +330,16 @@ export function appTests(platform: "windows" | "macos") {
 
   // --- Notebook mode --------------------------------------------------------------------------------------
 
+  test("a press on the empty space of the notebook's query box puts the caret in it", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("id:example-Person");
+    await app.press("id:mode-notebook");
+    await app.waitFor("id:notebook-input");
+    await app.press("id:notebook-input"); // lands on its middle, below its one line
+    await app.keyboard.press("p");
+    await app.waitUntil(() => app.enabled("id:notebook-run"));
+  });
+
   test("the notebook runs a phrase into a frame with graph, table and raw views, and adds it to the scene", async () => {
     const app = await open("./App.tsx", DESKTOP);
     await app.waitFor("id:example-Person");

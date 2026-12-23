@@ -98,6 +98,7 @@ function QueryCode(props: {
   accessibilityLabel: string;
   testID?: string;
   class?: string;
+  ref?: (editor: EditorRef) => void;
 }) {
   const store = useStore();
   const keys = usePropertyKeys();
@@ -107,7 +108,10 @@ function QueryCode(props: {
   const triggers = () => (language() === "Gremlin" ? ["."] : language() === "SPARQL" ? ["<"] : language() ? [":", "."] : []);
   return (
     <Editor
-      ref={(r) => (editor = r)}
+      ref={(r) => {
+        editor = r;
+        props.ref?.(r);
+      }}
       value={props.value}
       onChange={(e) => props.onChange?.(e.value)}
       readOnly={props.readOnly}
@@ -219,6 +223,7 @@ function NotebookQueryTab(props: { id: number }) {
 
 function QueryEditor() {
   const store = useStore();
+  let editor: EditorRef | undefined;
   const nb = store.notebook;
   const language = () => store.source().language;
   const hint = () => (language() ? `Enter a ${language()} query or a search phrase` : "Search for a label, a pattern, or words");
@@ -231,13 +236,17 @@ function QueryEditor() {
         <Button size="sm" variant="primary" icon="play" label="Run" disabled={!nb.activeDraft().trim()} onPress={() => nb.runDraft()} testID="notebook-run" />
       </View>
       <View
-        class="px-3 py-2"
+        class="cursor-text px-3 py-2"
+        // The editor itself takes presses only on its lines: the space around and below them is this view's.
+        onPress={() => editor?.focus()}
+        focusable={false}
         captureKeys={["mod+enter"]}
         onKeyDown={(e) => {
           if (runKeys(e)) nb.runDraft();
         }}
       >
         <QueryCode
+          ref={(r) => (editor = r)}
           value={nb.activeDraft()}
           onChange={nb.editDraft}
           placeholder={hint()}
