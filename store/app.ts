@@ -8,6 +8,8 @@ import { DemoSource } from "../graph/demo";
 import { GremlinSource } from "../graph/gremlin";
 import { HawDbSource } from "../graph/hawdb";
 import { hawDbState, installHelper, type HawDbState } from "../graph/hawdbHelper";
+import { ArcadeDbSource } from "../graph/arcadedb";
+import { FalkorDbSource } from "../graph/falkordb";
 import { MemgraphSource } from "../graph/memgraph";
 import { NebulaSource } from "../graph/nebula";
 import { NeptuneSource } from "../graph/neptune";
@@ -286,6 +288,10 @@ export function createAppStore(options: AppStoreOptions = {}) {
         return NebulaSource.connect(form);
       case "sparql":
         return SparqlSource.connect(form);
+      case "arcadedb":
+        return ArcadeDbSource.connect(form);
+      case "falkordb":
+        return FalkorDbSource.connect(form);
       case "hawdb":
         // HawDB lets one handle own a folder: let go of the one in use before opening the same folder again.
         if (holdsHawDbFolder(form.path)) source().close?.();

@@ -2,6 +2,8 @@
  * Saved connections, the way a database client keeps them: any number, each with a name and a driver's
  * settings. Passwords are never stored; Petal keeps them only while it runs.
  */
+import type { ArcadeDbConnection } from "../graph/arcadedb";
+import type { FalkorDbConnection } from "../graph/falkordb";
 import type { GremlinConnection } from "../graph/gremlin";
 import type { MemgraphConnection } from "../graph/memgraph";
 import type { NebulaConnection } from "../graph/nebula";
@@ -21,6 +23,8 @@ export type ConnectionForm =
   | ({ kind: "nebula" } & NebulaConnection)
   | ({ kind: "gremlin" } & GremlinConnection)
   | ({ kind: "sparql" } & SparqlConnection)
+  | ({ kind: "arcadedb" } & ArcadeDbConnection)
+  | ({ kind: "falkordb" } & FalkorDbConnection)
   | { kind: "hawdb"; path: string; loadDemo: boolean };
 
 export type DriverKind = ConnectionForm["kind"];
@@ -56,6 +60,10 @@ export function defaultSettings(kind: DriverKind, hawDbPath = ""): ConnectionSet
       return { kind, url: "ws://localhost:8182/gremlin", user: "", traversal: "g" };
     case "sparql":
       return { kind, url: "", user: "" };
+    case "arcadedb":
+      return { kind, url: "http://localhost:2480", user: "root", database: "" };
+    case "falkordb":
+      return { kind, url: "falkor://localhost:6379", user: "", graph: "" };
     case "hawdb":
       return { kind, path: hawDbPath };
   }
@@ -67,7 +75,10 @@ export function tidy(s: ConnectionSettings): ConnectionSettings {
     case "neo4j":
       return { kind: s.kind, url: s.url.trim(), user: s.user, database: s.database.trim() || "neo4j" };
     case "memgraph":
+    case "arcadedb":
       return { kind: s.kind, url: s.url.trim(), user: s.user, database: s.database.trim() };
+    case "falkordb":
+      return { kind: s.kind, url: s.url.trim(), user: s.user, graph: s.graph.trim() };
     case "puppygraph":
       return { kind: s.kind, url: s.url.trim(), user: s.user };
     case "tigergraph":
@@ -95,6 +106,7 @@ export function addressOf(s: ConnectionSettings): string {
   switch (s.kind) {
     case "neo4j":
     case "memgraph":
+    case "arcadedb":
       return s.database ? `${host(s.url)}/${s.database}` : host(s.url);
     case "gremlin":
     case "puppygraph":
@@ -102,6 +114,7 @@ export function addressOf(s: ConnectionSettings): string {
     case "sparql":
       return s.url.replace(/^https?:\/\//i, "").split(/[?#]/, 1)[0];
     case "tigergraph":
+    case "falkordb":
       return s.graph ? `${host(s.url)}/${s.graph}` : host(s.url);
     case "neptune": {
       // `my-db.cluster-xxxx.us-east-1.neptune.amazonaws.com:8182` → `my-db (us-east-1)`

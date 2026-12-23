@@ -1901,9 +1901,11 @@ dependencies = [
  "nsh-core",
  "nsh-graph",
  "petal-hawdb",
+ "rustls-native-certs",
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]

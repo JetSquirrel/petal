@@ -15,21 +15,23 @@ const int = (n: number) => String(Math.max(1, Math.floor(n)));
 /**
  * The Cypher of a database, where it differs from Neo4j's. `neo4j-bolt` is Neo4j through Petal's Bolt client,
  * which speaks Bolt 4.4: nodes come with their integer IDs, not element IDs, so they are matched with `id()`.
+ * FalkorDB's IDs are integers too, and it has no `elementId()`; its parameters carry them as integers.
  */
-export type CypherDialect = "neo4j" | "neo4j-bolt" | "memgraph" | "neptune";
+export type CypherDialect = "neo4j" | "neo4j-bolt" | "memgraph" | "neptune" | "falkordb";
 
 /**
  * `any property of v contains $p`, case-insensitively. Neo4j reads a property by a key it holds in a variable
- * (`v[k]`); Memgraph lists the values themselves (`values(v)`); Neptune's openCypher has no `toStringOrNull`.
+ * (`v[k]`); Memgraph lists the values themselves (`values(v)`); Neptune's openCypher has no `toStringOrNull`,
+ * and Neptune Analytics reads by such a key only from a map (`properties(v)[k]`).
  */
 function textFilter(v: string, p: string, dialect: CypherDialect): string {
   if (dialect === "memgraph") return `any(x IN values(${v}) WHERE toLower(toStringOrNull(x)) CONTAINS $${p})`;
-  if (dialect === "neptune") return `any(k IN keys(${v}) WHERE toLower(toString(${v}[k])) CONTAINS $${p})`;
+  if (dialect === "neptune") return `any(k IN keys(${v}) WHERE toLower(toString(properties(${v})[k])) CONTAINS $${p})`;
   return `any(k IN keys(${v}) WHERE toLower(toStringOrNull(${v}[k])) CONTAINS $${p})`;
 }
 
-/** A node's ID as text: `elementId()` in Neo4j 5 and Memgraph; Neptune's IDs are strings, read with `id()`. */
-const idOf = (v: string, dialect: CypherDialect) => (dialect === "neptune" ? `id(${v})` : `elementId(${v})`);
+/** A node's ID: `elementId()`, as text, in Neo4j 5, Memgraph and ArcadeDB; `id()` in Neptune (text) and FalkorDB (an integer). */
+const idOf = (v: string, dialect: CypherDialect) => (dialect === "neptune" || dialect === "falkordb" ? `id(${v})` : `elementId(${v})`);
 
 /**
  * `v`'s ID is one of the list `$p`. Over Bolt 4.4, Neo4j's IDs are integers that Petal keeps as text: the

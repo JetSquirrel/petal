@@ -13,3 +13,5 @@ The marks belong to their respective owners.
 | NebulaGraph | [NebulaGraph](https://www.nebula-graph.io/), site icon |
 | Gremlin | [Apache TinkerPop](https://tinkerpop.apache.org/), site icon |
 | HawDB | [HawDB](https://hawdb.ai/), site icon |
+| ArcadeDB | [ArcadeData on GitHub](https://github.com/ArcadeData), organization picture |
+| FalkorDB | [FalkorDB on GitHub](https://github.com/FalkorDB), organization picture |

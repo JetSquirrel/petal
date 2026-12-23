@@ -42,6 +42,50 @@ export const MEMGRAPH_SCHEMA = {
   patterns: "MATCH (a)-[r]->(b) RETURN DISTINCT labels(a) AS f, type(r) AS t, labels(b) AS e LIMIT 2000",
 };
 
+const column = (res: NativeResult, name: string) => res.columns.indexOf(name);
+
+/** A schema read by scanning: what a database that keeps no counts, or doesn't tell them, takes. */
+export async function scannedSchema(run: (statement: string) => Promise<NativeResult>): Promise<Schema> {
+  const counted = async (statement: string) => {
+    const res = await run(statement);
+    const [name, count] = [column(res, "name"), column(res, "count")];
+    return res.rows
+      .map((r) => ({ name: valueText(r[name]), count: asNumber(r[count]) }))
+      .sort((a, b) => (b.count ?? 0) - (a.count ?? 0) || a.name.localeCompare(b.name));
+  };
+  const [labels, relTypes, sample] = await Promise.all([
+    counted(MEMGRAPH_SCHEMA.labels),
+    counted(MEMGRAPH_SCHEMA.types),
+    run(MEMGRAPH_SCHEMA.patterns),
+  ]);
+  const [f, t, e] = ["f", "t", "e"].map((c) => column(sample, c));
+  const seen = new Set<string>();
+  const patterns: Schema["patterns"] = [];
+  for (const row of sample.rows) {
+    const froms = row[f].type === "List" ? row[f].value.map(valueText) : [];
+    const tos = row[e].type === "List" ? row[e].value.map(valueText) : [];
+    for (const from of froms) {
+      for (const to of tos) {
+        const key = `${from}|${valueText(row[t])}|${to}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        patterns.push({ from, type: valueText(row[t]), to });
+      }
+    }
+  }
+  return { labels, relTypes, patterns };
+}
+
+/** The rows of `neighborhoodStatement`. */
+export function neighborhoodOf(res: NativeResult): NeighborhoodEntry[] {
+  const [type, out, count] = ["type", "outgoing", "count"].map((c) => column(res, c));
+  return res.rows.map((r) => ({
+    type: valueText(r[type]),
+    direction: r[out].type === "Boolean" && r[out].value ? "out" : "in",
+    count: asNumber(r[count]) ?? 0,
+  }));
+}
+
 export class MemgraphSource implements GraphSource {
   readonly kind = "memgraph" as const;
   readonly language = "Cypher" as const;
@@ -88,39 +132,8 @@ export class MemgraphSource implements GraphSource {
     }
   }
 
-  private column(res: NativeResult, name: string) {
-    return res.columns.indexOf(name);
-  }
-
   async schema(): Promise<Schema> {
-    const counted = async (statement: string) => {
-      const res = await this.run({ statement, parameters: {} });
-      const [name, count] = [this.column(res, "name"), this.column(res, "count")];
-      return res.rows
-        .map((r) => ({ name: valueText(r[name]), count: asNumber(r[count]) }))
-        .sort((a, b) => (b.count ?? 0) - (a.count ?? 0) || a.name.localeCompare(b.name));
-    };
-    const [labels, relTypes, sample] = await Promise.all([
-      counted(MEMGRAPH_SCHEMA.labels),
-      counted(MEMGRAPH_SCHEMA.types),
-      this.run({ statement: MEMGRAPH_SCHEMA.patterns, parameters: {} }),
-    ]);
-    const [f, t, e] = ["f", "t", "e"].map((c) => this.column(sample, c));
-    const seen = new Set<string>();
-    const patterns: Schema["patterns"] = [];
-    for (const row of sample.rows) {
-      const froms = row[f].type === "List" ? row[f].value.map(valueText) : [];
-      const tos = row[e].type === "List" ? row[e].value.map(valueText) : [];
-      for (const from of froms) {
-        for (const to of tos) {
-          const key = `${from}|${valueText(row[t])}|${to}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          patterns.push({ from, type: valueText(row[t]), to });
-        }
-      }
-    }
-    this.schemaCache = { labels, relTypes, patterns };
+    this.schemaCache = await scannedSchema((statement) => this.run({ statement, parameters: {} }));
     return this.schemaCache;
   }
 
@@ -140,13 +153,7 @@ export class MemgraphSource implements GraphSource {
   }
 
   async neighborhood(id: string): Promise<NeighborhoodEntry[]> {
-    const res = await this.run(neighborhoodStatement(id));
-    const [type, out, count] = ["type", "outgoing", "count"].map((c) => this.column(res, c));
-    return res.rows.map((r) => ({
-      type: valueText(r[type]),
-      direction: r[out].type === "Boolean" && r[out].value ? "out" : "in",
-      count: asNumber(r[count]) ?? 0,
-    }));
+    return neighborhoodOf(await this.run(neighborhoodStatement(id)));
   }
 }
 

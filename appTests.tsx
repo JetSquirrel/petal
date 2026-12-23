@@ -1250,6 +1250,68 @@ export function appTests(platform: "windows" | "macos") {
     expect(app.texts()).toContain("The user name or password is wrong.");
   });
 
+  // --- ArcadeDB played by the test: openCypher over its HTTP API ---------------------------------------------
+
+  test("an ArcadeDB connection reads the schema, searches and expands", async () => {
+    const api = "http://localhost:2480/api/v1";
+    const ada = { "@rid": "#1:0", "@type": "Person", "@cat": "v", name: "Ada" };
+    const acme = { "@rid": "#4:0", "@type": "Company", "@cat": "v", name: "Acme" };
+    const works = { "@rid": "#7:0", "@type": "WORKS_AT", "@cat": "e", "@out": "#1:0", "@in": "#4:0" };
+    const answer = (result: unknown) => ({ body: { user: "root", result } });
+    const signedIn = (req: { headers: Record<string, string> }) => (req.headers.authorization ?? req.headers.Authorization) === "Basic cm9vdDpzZWNyZXQ=";
+    const refused = { status: 401, body: { error: "Authentication failed", detail: "User/Password not valid" } };
+    const app = await open("./App.tsx", {
+      ...DESKTOP,
+      network: {
+        [`GET ${api}/databases`]: (req: { headers: Record<string, string> }) => (signedIn(req) ? answer(["people"]) : refused),
+        [`GET ${api}/server?mode=basic`]: () => ({ body: { version: "27.1.1", languages: ["sql", "opencypher"] } }),
+        [`POST ${api}/query/people`]: (req: { headers: Record<string, string>; body?: string | null }) => {
+          const { language, command } = JSON.parse(req.body ?? "{}");
+          if (language === "sql") {
+            const type = (name: string, kind: string) => ({ name, type: kind, records: 1, parentTypes: [] });
+            return answer([type("Person", "vertex"), type("Company", "vertex"), type("WORKS_AT", "edge")]);
+          }
+          if (command.includes("DISTINCT labels(a)")) return answer([{ f: ["Person"], t: "WORKS_AT", e: ["Company"] }]);
+          if (command.startsWith("MATCH p = ")) return answer([{ p: { _type: "path", nodes: [ada, acme], relationships: [works] } }]);
+          return answer([]);
+        },
+      },
+    });
+    await app.waitFor("id:example-Person");
+    await app.press("id:connection");
+    await app.press("id:driver-arcadedb");
+    await app.type("id:connect-arcade-database", "people");
+    await app.type("id:connect-password", "wrong");
+    await app.press("id:connect-submit");
+    await app.waitFor("id:connect-error");
+    await app.clear("id:connect-password");
+    await app.type("id:connect-password", "secret");
+    await app.press("id:connect-submit");
+    await app.waitFor("text:Connected to localhost:2480/people.");
+    expect(JSON.parse(app.storage().connections)[0].settings).toEqual({ kind: "arcadedb", url: "http://localhost:2480", user: "root", database: "people" });
+    await app.press("id:mode-schema");
+    await app.waitFor("id:schema-entry-Person");
+    await app.press("id:schema-entry-Person");
+    await app.press("id:schema-pattern");
+    await app.waitFor("text:Added 2 nodes and 1 relationship.");
+  });
+
+  // --- FalkorDB: the Redis protocol goes through the Rust crate; a closed port is reported --------------------
+
+  test("a FalkorDB that isn't there is reported in the dialog", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("id:example-Person");
+    await app.press("id:connection");
+    await app.waitFor("id:connect-dialog");
+    await app.press("id:driver-falkordb");
+    await app.clear("id:connect-falkor-url");
+    await app.type("id:connect-falkor-url", "falkor://127.0.0.1:1");
+    await app.type("id:connect-falkor-graph", "social");
+    await app.press("id:connect-submit");
+    await app.waitFor("id:connect-error", { timeout: 30000 });
+    expect(app.texts().some((t) => t.startsWith("Couldn't reach 127.0.0.1:1."))).toBe(true);
+  });
+
   // --- Memgraph: Bolt goes through the Rust crate; a closed port is reported --------------------------------
 
   test("a Memgraph that isn't there is reported in the dialog", async () => {
