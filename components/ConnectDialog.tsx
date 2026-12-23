@@ -3,7 +3,7 @@
  * either a driver to start a new one with or the chosen connection's settings, with Test, Save and Connect.
  * Drivers: Neo4j over its HTTP API or Bolt, Memgraph and PuppyGraph over Bolt, TigerGraph over HTTP, Amazon Neptune over openCypher (signed with SigV4 when it
  * uses IAM), NebulaGraph through its HTTP gateway, a Gremlin server (JanusGraph, HugeGraph, Neptune, TinkerPop),
- * SPARQL query endpoints, and HawDB on this computer. Passwords and AWS secrets are kept only while the app runs.
+ * SPARQL query endpoints, ArcadeDB over HTTP, FalkorDB over the Redis protocol, and HawDB on this computer. Passwords and AWS secrets are kept only while the app runs.
  */
 import { Image, signal, Scroll, Text, View } from "nsh";
 import type { ImageAsset } from "nsh";
@@ -15,6 +15,8 @@ import tigergraphLogo from "../assets/databases/tigergraph.png";
 import neptuneLogo from "../assets/databases/neptune.png";
 import nebulaLogo from "../assets/databases/nebula.svg";
 import gremlinLogo from "../assets/databases/gremlin.png";
+import arcadedbLogo from "../assets/databases/arcadedb.png";
+import falkordbLogo from "../assets/databases/falkordb.png";
 import hawdbLogo from "../assets/databases/hawdb.svg";
 import { DOWNLOAD_MB, missingMessage, type HawDbState } from "../graph/hawdbHelper";
 import { boltAvailable, isBoltAddress, withProtocol, type Neo4jProtocol } from "../graph/neo4j";
@@ -184,12 +186,42 @@ const DRIVERS: Driver[] = [
   {
     kind: "sparql",
     name: "SPARQL",
-    blurb: "RDF triplestores with a SPARQL 1.1 query endpoint.",
+    blurb: "Any SPARQL 1.1 query endpoint: Apache Jena Fuseki, Oxigraph and other RDF databases.",
     group: "server",
     password: true,
     rows: [
       [{ key: "url", label: "Query endpoint", description: "The full URL, such as http://localhost:3030/dataset/query", testID: "connect-sparql-url", autoComplete: "url" }],
       [{ key: "user", label: "User", description: "Optional HTTP Basic authentication", testID: "connect-sparql-user", autoComplete: "username" }],
+    ],
+  },
+  {
+    kind: "arcadedb",
+    name: "ArcadeDB",
+    logo: arcadedbLogo,
+    blurb: "ArcadeDB's openCypher, over its HTTP API.",
+    group: "server",
+    password: true,
+    rows: [
+      [{ key: "url", label: "Address", description: "http://host:2480, or https://…", testID: "connect-arcade-url", autoComplete: "url" }],
+      [
+        { key: "user", label: "User", testID: "connect-arcade-user", autoComplete: "username" },
+        { key: "database", label: "Database", testID: "connect-arcade-database" },
+      ],
+    ],
+  },
+  {
+    kind: "falkordb",
+    name: "FalkorDB",
+    logo: falkordbLogo,
+    blurb: "FalkorDB's openCypher, over the Redis protocol.",
+    group: "server",
+    password: true,
+    rows: [
+      [{ key: "url", label: "Address", description: "falkor://host:6379, or falkors:// for TLS", testID: "connect-falkor-url", autoComplete: "url" }],
+      [
+        { key: "user", label: "User", description: "Empty for the default user", testID: "connect-falkor-user", autoComplete: "username" },
+        { key: "graph", label: "Graph", testID: "connect-falkor-graph" },
+      ],
     ],
   },
   {

@@ -667,3 +667,82 @@ test("TigerGraph: addresses, its schema with reverse edges, vertex IDs per type,
   expect(interpretText("MATCH (n) RETURN n LIMIT 3;", "social")).toBe("INTERPRET OPENCYPHER QUERY () FOR GRAPH social {\nMATCH (n) RETURN n LIMIT 3\n}");
   expect(interpretText("INTERPRET QUERY () { PRINT 1; }", "social")).toBe("INTERPRET QUERY () { PRINT 1; }");
 });
+
+// --- ArcadeDB ---------------------------------------------------------------------------------------------
+
+import { arcadeBase, arcadeTypes, decodeArcade } from "./arcadedb";
+
+test("maps ArcadeDB addresses to its HTTP API", () => {
+  expect(arcadeBase(" db.example.com ")).toBe("http://db.example.com:2480");
+  expect(arcadeBase("localhost:2481/")).toBe("http://localhost:2481");
+  expect(arcadeBase("https://db.example.com/studio")).toBe("https://db.example.com");
+  expect(() => arcadeBase("bolt://localhost")).toThrow("over HTTP");
+});
+
+test("reads ArcadeDB's records, paths and rows that are a record themselves", () => {
+  const ada = { "@rid": "#1:0", "@type": "Admin~Person", "@cat": "v", name: "Ada", tags: ["x"] };
+  const acme = { "@rid": "#4:0", "@type": "Company", "@cat": "v", name: "Acme" };
+  const works = { "@rid": "#7:0", "@type": "WORKS_AT", "@cat": "e", "@out": "#1:0", "@in": "#4:0", since: 2020 };
+  const path = decodeArcade([{ p: { _type: "path", nodes: [ada, acme], relationships: [works], length: 1 }, n: null }, { n: 1 }]);
+  expect(path.columns).toEqual(["p", "n"]);
+  expect(path.nodes.map((n) => n.labels)).toEqual([["Admin", "Person"], ["Company"]]);
+  expect(path.nodes[0].properties).toEqual({ name: { type: "String", value: "Ada" }, tags: { type: "List", value: [{ type: "String", value: "x" }] } });
+  expect(path.rels).toEqual([{ id: "#7:0", type: "WORKS_AT", start: "#1:0", end: "#4:0", properties: { since: { type: "Integer", value: "2020" } } }]);
+  expect(path.rows[1]).toEqual([{ type: "Null" }, { type: "Integer", value: "1" }]);
+  const alone = decodeArcade([acme, works]);
+  expect(alone.columns).toEqual(["result"]);
+  expect([alone.nodes.length, alone.rels.length]).toEqual([1, 1]);
+});
+
+test("counts an ArcadeDB type with the types that extend it", () => {
+  const type = (name: string, records: number, parentTypes: string[] = [], kind = "vertex") => ({ name, type: kind, records, parentTypes });
+  expect(arcadeTypes([type("Admin", 0), type("Admin~Person", 1, ["Admin", "Person"]), type("Person", 2), type("KNOWS", 3, [], "edge"), type("Log", 9, [], "document")])).toEqual({
+    labels: [{ name: "Person", count: 3 }, { name: "Admin", count: 1 }],
+    relTypes: [{ name: "KNOWS", count: 3 }],
+  });
+});
+
+// --- FalkorDB ---------------------------------------------------------------------------------------------
+
+import { decodeCompact, falkorAddress, withParameters } from "./falkordb";
+
+test("reads FalkorDB addresses", () => {
+  expect(falkorAddress("localhost")).toEqual({ host: "localhost", port: 6379, tls: false });
+  expect(falkorAddress("rediss://db.example.com:7000/")).toEqual({ host: "db.example.com", port: 7000, tls: true });
+  expect(falkorAddress("falkor://[::1]:6380")).toEqual({ host: "[::1]", port: 6380, tls: false });
+  expect(() => falkorAddress("http://localhost:3000")).toThrow("Redis protocol");
+  expect(() => falkorAddress("falkor://ada:secret@localhost")).toThrow("their own fields");
+});
+
+test("sends FalkorDB its parameters as literals and its IDs as id()", () => {
+  const st = searchStatement({ kind: "text", term: `a"b\\` }, 5, schema, "falkordb");
+  expect(withParameters(st)).toBe(
+    'CYPHER term="a\\"b\\\\" MATCH (n) WHERE any(k IN keys(n) WHERE toLower(toStringOrNull(n[k])) CONTAINS $term) RETURN n LIMIT 5',
+  );
+  expect(expandStatement(["1"], { limit: 3 }, "falkordb").statement).toContain("WHERE id(n) IN $ids");
+  expect(withParameters({ statement: "RETURN 1", parameters: { ids: [1, 2] } })).toBe("CYPHER ids=[1, 2] RETURN 1");
+});
+
+test("decodes FalkorDB's compact replies", () => {
+  const names = { labels: ["Person"], types: ["KNOWS"], keys: ["name", "age"] };
+  const node = (id: number) => [8, [id, [0], [[0, 2, "Ada"], [1, 3, "9223372036854775807"]]]];
+  const rel = [7, [5, 0, 1, 2, []]];
+  const header = ["p", "ok", "m", "d", "at", "t", "u", "x", "where"].map((c) => [1, c]);
+  const row = [[9, [[6, [node(1), node(2)]], [6, [rel]]]], [4, "true"], [10, ["a", [5, "1.5"]]], [14, -4861728000], [13, 1797987723], [15, 3723], [16, 93600], [1, null], [11, ["1.5", "2"]]];
+  const res = decodeCompact([header, [row], []], names);
+  expect(res.nodes.map((n) => n.id)).toEqual(["1", "2"]);
+  expect(res.nodes[0].properties.age).toEqual({ type: "Integer", value: "9223372036854775807" });
+  expect(res.rels).toEqual([{ id: "5", type: "KNOWS", start: "1", end: "2", properties: {} }]);
+  expect(res.rows[0].slice(1)).toEqual([
+    { type: "Boolean", value: true },
+    { type: "Map", value: { a: { type: "Float", value: 1.5 } } },
+    { type: "Text", kind: "Date", value: "1815-12-10" },
+    { type: "Text", kind: "LocalDateTime", value: "2026-12-23T01:02:03" },
+    { type: "Text", kind: "LocalTime", value: "01:02:03" },
+    { type: "Text", kind: "Duration", value: "P1DT2H" },
+    { type: "Null" },
+    { type: "Text", kind: "Point", value: "POINT(2 1.5)" },
+  ]);
+  expect(decodeCompact([["Nodes created: 1"]], names).columns).toEqual([]);
+  expect(() => decodeCompact([[[1, "n"]], [[[8, [1, [3], []]]]], []], names)).toThrow();
+});

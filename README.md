@@ -3,9 +3,9 @@
 **Explore your graph, one connection at a time.**
 
 Petal is a graph database IDE for **Neo4j**, **Memgraph**, **PuppyGraph**, **TigerGraph**, **Amazon Neptune**,
-**NebulaGraph**, Gremlin servers, **HawDB**, and **SPARQL** endpoints. It is a [Native Shell (NSH)](https://nsh.dev) app written in TSX, with
+**NebulaGraph**, **ArcadeDB**, **FalkorDB**, Gremlin servers, **HawDB**, and **SPARQL** endpoints. It is a [Native Shell (NSH)](https://nsh.dev) app written in TSX, with
 a small Rust crate, and it draws the graph with [nsh-graph](https://github.com/JetSquirrel/nsh-graph). It runs as a native app on
-Windows, macOS and Linux, and on the web (without HawDB, Memgraph and PuppyGraph, which need the desktop apps). On the desktops HawDB is a separate program that Petal downloads the first
+Windows, macOS and Linux, and on the web (without HawDB, Memgraph, PuppyGraph and FalkorDB, which need the desktop apps). On the desktops HawDB is a separate program that Petal downloads the first
 time you use it, so it isn't part of the app's download.
 
 You search with phrases instead of queries, bring in neighbors one double-click at a time, and set how each category
@@ -41,7 +41,7 @@ images (`.dmg`), and Debian and Ubuntu packages (`.deb`) for x86-64 and ARM64. T
 archives, a static web bundle, and SHA-256 checksum files. The macOS apps use ad hoc signing. The Linux builds
 target Ubuntu 24.04 with GTK 4 and WebKitGTK 6.0.
 
-This README describes the main branch, which is ahead of 0.2.0: the Schema workspace and SPARQL endpoints, for example,
+This README describes the main branch, which is ahead of 0.2.0: the Schema workspace, ArcadeDB, FalkorDB and SPARQL endpoints, for example,
 aren't in that release. Run Petal from a checkout to use them.
 
 ## What it does
@@ -114,7 +114,7 @@ aren't in that release. Run Petal from a checkout to use them.
 The database button at the top right (Ctrl/⌘ + O) opens the connection manager. It works the way a database
 client does: saved connections are listed on the left, and you can keep as many as you like, of any database.
 
-- **New connection** (+) shows the databases Petal can open: servers (Neo4j, Memgraph, PuppyGraph, TigerGraph, Amazon Neptune, NebulaGraph, any Gremlin
+- **New connection** (+) shows the databases Petal can open: servers (Neo4j, Memgraph, PuppyGraph, TigerGraph, Amazon Neptune, NebulaGraph, ArcadeDB, FalkorDB, any Gremlin
   server, SPARQL endpoints) and HawDB, which runs on this computer. Pick one to fill in its settings.
 - **Test** opens the database, reads its schema, reports what it found and closes it again, without leaving the
   graph you're exploring.
@@ -128,7 +128,9 @@ the new version starts.
 ### SPARQL
 
 Enter the full SPARQL 1.1 query endpoint URL, for example `http://localhost:3030/dataset/query`, and optional HTTP
-Basic credentials. The server must accept form-encoded query POST requests and return SPARQL Results JSON.
+Basic credentials. The server must accept form-encoded query POST requests and return SPARQL Results JSON. Petal was
+tested with Oxigraph (`http://localhost:7878/query`) and Apache Jena Fuseki (`http://localhost:3030/dataset/query`, or
+`/dataset/sparql` when the dataset is set up without the first).
 
 - Run `SELECT` and `ASK` in the notebook. Results are available as a table and as JSON. To draw triples, project
   `?s`, `?p`, and `?o`, for example `SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 25`.
@@ -166,6 +168,33 @@ Petal talks to Memgraph over Bolt, the only protocol it speaks, so it needs the 
 
 Memgraph keeps no count store, so Petal counts labels and relationship types by scanning the database when it reads the
 schema. Which labels a type joins comes from a sample of the relationships.
+
+### ArcadeDB
+
+Petal talks to ArcadeDB over its HTTP API, with ArcadeDB's own openCypher engine. Give Petal:
+
+- **Address**: `http://host:2480`, or `https://…`. Petal adds `http://` and `:2480` if they're missing.
+- **User** and **Password**: a user of the server.
+- **Database**: the database to open. If it's empty or wrong, the error lists the ones the user can open.
+
+Counts come from the server's schema, so they need no scan; which labels a type joins comes from a sample of 5,000
+relationships. A type counts the records of the types that extend it, since a query by its name finds those too.
+ArcadeDB sends values as plain JSON, so dates show as text, integers past 2^53 lose digits, and a query that returns one
+column of nodes shows it as `result`. Its server doesn't answer cross-origin requests, so the web build can't reach it.
+Tested with ArcadeDB 27.1.1-SNAPSHOT.
+
+### FalkorDB
+
+Petal talks to FalkorDB over the Redis protocol, so it needs the desktop apps. Give Petal:
+
+- **Address**: `falkor://host:6379` or `redis://…`, and `falkors://…` or `rediss://…` for TLS. Petal adds the scheme and
+  port if they're missing. TLS checks the server's certificate against the ones this computer trusts.
+- **User** and **Password**: the user can stay empty for the default one, and both when authentication is off.
+- **Graph**: the graph to open. If it's empty or wrong, the error lists the graphs on the server.
+
+Petal's own reads use `GRAPH.RO_QUERY`; a query you write runs with `GRAPH.QUERY`, so it can change the graph. Labels and
+relationship types are counted by scanning the graph when Petal reads the schema. Tested with FalkorDB's module version
+6.4.0.
 
 ### Gremlin servers
 
@@ -383,7 +412,7 @@ The server needs sockets, so it is in the desktop apps, not the web build.
 App.tsx               the shell: header, perspective panel, scene or notebook, inspector; the menu bar
 nsh.json, theme.json  the app's settings and design tokens (light and dark)
 Cargo.toml, src/      the Rust crate, `petal/native` in TSX: `HawDb` and `HawDbHelper` (hawdb.rs), `BoltClient`
-                      (bolt.rs) and `McpServer` (mcp.rs, the MCP server's HTTP endpoint on 127.0.0.1)
+                      (bolt.rs), `RespClient` (resp.rs, the Redis protocol) and `McpServer` (mcp.rs, the MCP server's HTTP endpoint on 127.0.0.1)
 hawdb-helper/         `petal-hawdb`, the HawDB program the desktops download (a workspace of its own), and
                       pin.sh; .github/workflows/hawdb-helper.yml releases it
 ui/                   Petal's own styled components (Button, IconButton, TextField, Segmented, Popover, Icon, …)
@@ -400,7 +429,7 @@ mcp/                  MCP with no UI: protocol.ts (JSON-RPC over Streamable HTTP
 graph/                data access, with no UI: model.ts, source.ts (the GraphSource interface), phrase.ts (search
                       phrases and suggestions), queryLang.ts (the notebook editor's tokens and completions), and one module per database: neo4j.ts and cypher.ts, neptune.ts (openCypher
                       over HTTPS and SigV4) with iriNames.ts (short names for IRIs), memgraph.ts and puppygraph.ts (Bolt), tigergraph.ts (GSQL server and REST++), nebula.ts
-                      (gateway client and nGQL), gremlin.ts (Gremlin servers), sparql.ts (SPARQL endpoints), hawdb.ts (HawDB's
+                      (gateway client and nGQL), gremlin.ts (Gremlin servers), sparql.ts (SPARQL endpoints), arcadedb.ts (HTTP), falkordb.ts (the Redis protocol), hawdb.ts (HawDB's
                       Cypher subset) with hawdbHelper.ts (finding and downloading `petal-hawdb`) and encoded.ts (its rows),
                       demo.ts and demoData.ts
 ```
@@ -408,7 +437,7 @@ graph/                data access, with no UI: model.ts, source.ts (the GraphSou
 The UI never writes queries. Every question goes through `GraphSource` (`search`, `expand`, `relationshipsAmong`,
 `neighborhood`, `schema`), and each database answers it in its own dialect. Label and type names are always
 quoted, or checked where the dialect can't quote them. Typed words are passed as parameters on Neo4j, escaped into
-literals on NebulaGraph, and matched by Petal on HawDB. The notebook and the MCP tools go through `GraphSource`
+literals on NebulaGraph and FalkorDB, and matched by Petal on HawDB. The notebook and the MCP tools go through `GraphSource`
 too. A query runs as `search({ kind: "raw" })`, whose result carries the rows (`GraphResult.table`) as well as the
 graph.
 
