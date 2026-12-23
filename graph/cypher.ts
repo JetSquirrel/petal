@@ -20,11 +20,12 @@ export type CypherDialect = "neo4j" | "neo4j-bolt" | "memgraph" | "neptune";
 
 /**
  * `any property of v contains $p`, case-insensitively. Neo4j reads a property by a key it holds in a variable
- * (`v[k]`); Memgraph lists the values themselves (`values(v)`); Neptune's openCypher has no `toStringOrNull`.
+ * (`v[k]`); Memgraph lists the values themselves (`values(v)`); Neptune's openCypher has no `toStringOrNull`,
+ * and Neptune Analytics reads by such a key only from a map (`properties(v)[k]`).
  */
 function textFilter(v: string, p: string, dialect: CypherDialect): string {
   if (dialect === "memgraph") return `any(x IN values(${v}) WHERE toLower(toStringOrNull(x)) CONTAINS $${p})`;
-  if (dialect === "neptune") return `any(k IN keys(${v}) WHERE toLower(toString(${v}[k])) CONTAINS $${p})`;
+  if (dialect === "neptune") return `any(k IN keys(${v}) WHERE toLower(toString(properties(${v})[k])) CONTAINS $${p})`;
   return `any(k IN keys(${v}) WHERE toLower(toStringOrNull(${v}[k])) CONTAINS $${p})`;
 }
 

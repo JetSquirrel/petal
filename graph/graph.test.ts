@@ -491,7 +491,7 @@ test("shortens the names in Neptune Analytics' results, and captions nodes with 
 
 test("writes Neptune's openCypher: id() for IDs, toString() in text filters", () => {
   expect(searchStatement({ kind: "text", term: "Ada" }, 5, schema, "neptune").statement).toBe(
-    "MATCH (n) WHERE any(k IN keys(n) WHERE toLower(toString(n[k])) CONTAINS $term) RETURN n LIMIT 5",
+    "MATCH (n) WHERE any(k IN keys(n) WHERE toLower(toString(properties(n)[k])) CONTAINS $term) RETURN n LIMIT 5",
   );
   expect(expandStatement(["a"], { type: "KNOWS", direction: "out", limit: 3 }, "neptune").statement).toBe(
     "MATCH (n)-[r:`KNOWS`]->(m) WHERE id(n) IN $ids RETURN n, r, m LIMIT 3",
