@@ -108,6 +108,12 @@ test("a scene goes to JSON and back with its layout, and other text is refused",
   expect("error" in parseSceneFile(JSON.stringify({ format: "other" }))).toBe(true);
   const damaged = parseSceneFile(JSON.stringify({ format: SCENE_FORMAT, nodes: [{ id: 1 }], rels: [] }));
   expect("error" in damaged && damaged.error).toMatch(/damaged/);
+  // Plain values where Petal's typed ones belong, as a hand-written file would have them.
+  const plain = parseSceneFile(JSON.stringify({ format: SCENE_FORMAT, nodes: [{ id: "a", labels: ["Person"], properties: { name: "Ada" } }], rels: [] }));
+  expect("error" in plain && plain.error).toMatch(/damaged/);
+  const nested = { type: "List", value: [{ type: "Map", value: { n: { type: "Integer", value: "1" }, at: { type: "Text", kind: "Date", value: "2026-01-01" } } }] };
+  const typed = parseSceneFile(JSON.stringify({ format: SCENE_FORMAT, nodes: [{ id: "a", labels: ["Person"], properties: { nested, none: { type: "Null" } } }], rels: [] }));
+  expect("scene" in typed).toBe(true);
 });
 
 test("replacing the scene is one step to undo, and drops relationships whose ends are missing", () => {

@@ -17,12 +17,15 @@ pub(crate) mod imp {
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
-    use tokio::sync::{Notify, mpsc, oneshot};
+    use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
     use tokio::task::JoinHandle;
 
     const MAX_HEAD: usize = 64 * 1024;
     const MAX_BODY: usize = 4 * 1024 * 1024;
     const READ_TIMEOUT: Duration = Duration::from_secs(30);
+    const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+    /// How many requests are read or wait for their answer at once; more wait to be accepted.
+    const MAX_CONNECTIONS: usize = 32;
     pub(crate) const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
 
     /// A request, as TSX gets it.
@@ -87,9 +90,19 @@ pub(crate) mod imp {
             });
             let s = server.clone();
             let accept = tokio::spawn(async move {
+                let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
                 loop {
-                    let Ok((stream, _)) = listener.accept().await else { continue };
-                    tokio::spawn(serve(s.clone(), stream, tx.clone()));
+                    let Ok(slot) = slots.clone().acquire_owned().await else { return };
+                    let Ok((stream, _)) = listener.accept().await else {
+                        // Out of file descriptors, most likely: wait for some to come back instead of spinning.
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        continue;
+                    };
+                    let (s, tx) = (s.clone(), tx.clone());
+                    tokio::spawn(async move {
+                        serve(s, stream, tx).await;
+                        drop(slot);
+                    });
                 }
             });
             *server.accept.lock().unwrap() = Some(accept);
@@ -163,8 +176,12 @@ pub(crate) mod imp {
                 }
             }
         };
-        let _ = write_response(&mut stream, response).await;
-        let _ = stream.shutdown().await;
+        // A client that never reads its answer doesn't keep the connection for good.
+        let _ = tokio::time::timeout(WRITE_TIMEOUT, async {
+            let _ = write_response(&mut stream, response).await;
+            let _ = stream.shutdown().await;
+        })
+        .await;
     }
 
     type Parsed = (String, String, Vec<(String, String)>, String);
@@ -209,6 +226,11 @@ pub(crate) mod imp {
         if length > MAX_BODY {
             return Err(Response::text(413, "The request's body is too large."));
         }
+        // A web page's request is turned away before its body is read: TSX refuses it too (`fromAWebPage`),
+        // but only once it has the whole request, and a page could keep it busy with large ones.
+        if let Some(refusal) = from_a_web_page(header("origin"), header("host")) {
+            return Err(Response::text(403, &refusal));
+        }
         if length > 0 && header("expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue")) {
             let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await;
         }
@@ -238,6 +260,41 @@ pub(crate) mod imp {
         stream.write_all(out.as_bytes()).await?;
         stream.write_all(r.body.as_bytes()).await?;
         stream.flush().await
+    }
+
+    /// The host of a `Host` header or an origin's authority, in lower case: `localhost` of `localhost:7470`.
+    fn host_name(authority: &str) -> String {
+        let a = authority.trim().to_ascii_lowercase();
+        if a.starts_with('[') {
+            return a.find(']').map_or(a.clone(), |i| a[..=i].to_string());
+        }
+        match a.rsplit_once(':') {
+            Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => host.to_string(),
+            _ => a,
+        }
+    }
+
+    fn is_local(host: &str) -> bool {
+        matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
+    }
+
+    /// Why a request with these `Origin` and `Host` headers is refused: it came from a web page, or for a
+    /// name that isn't this computer's (DNS rebinding). `mcp/protocol.ts`'s `fromAWebPage`, kept in step.
+    pub(crate) fn from_a_web_page(origin: Option<&str>, host: Option<&str>) -> Option<String> {
+        match origin {
+            Some("null") => return Some("Requests from web pages aren't allowed.".into()),
+            Some(origin) => {
+                let authority = origin.trim().split_once("://").map(|(_, rest)| rest.split('/').next().unwrap_or(""));
+                if !authority.is_some_and(|a| is_local(&host_name(a))) {
+                    return Some(format!("Requests from {origin} aren't allowed."));
+                }
+            }
+            None => {}
+        }
+        match host {
+            Some(host) if !is_local(&host_name(host)) => Some(format!("Requests for {host} aren't allowed.")),
+            _ => None,
+        }
     }
 
     fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {

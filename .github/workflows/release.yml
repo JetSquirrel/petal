@@ -1,0 +1,259 @@
+# Builds Petal for every platform it ships on: Windows (a portable `.zip` and an installer), macOS (the app
+# zipped and a disk image), Linux (a `.tar.gz` and a Debian package), each for x86-64 and ARM64, and the web
+# bundle. A `v<version>` tag (the version must be nsh.json's) also gathers them, with their checksums, in a
+# draft GitHub release to look over and publish. A push to a `release/**` branch builds the same files and
+# keeps them as the run's artifacts, without a release: a rehearsal.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["release/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The nsh that packages Petal; its runtime is what the apps ship.
+  NSH_VERSION: v0.11.0
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the version
+        id: version
+        run: |
+          version=$(jq -er '.version' nsh.json)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::Invalid Petal version in nsh.json: $version"
+            exit 1
+          fi
+          crate=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [[ "$crate" != "$version" ]]; then
+            echo "::error::Cargo.toml says $crate but nsh.json says $version"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Petal version $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: Package (${{ matrix.platform }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: windows, platform: windows-x86_64, nsh-archive: nsh-windows-x86_64.zip }
+          - { os: windows-11-arm, target: windows, platform: windows-arm64, nsh-archive: nsh-windows-arm64.zip }
+          - { os: macos-15, target: macos, platform: macos-arm64, arch: arm64, nsh-archive: nsh-macos-arm64.tar.gz }
+          - { os: macos-15-intel, target: macos, platform: macos-x86_64, arch: x86_64, nsh-archive: nsh-macos-x86_64.tar.gz }
+          - { os: ubuntu-24.04, target: linux, platform: linux-x86_64, deb-arch: amd64, nsh-archive: nsh-linux-x86_64.tar.gz }
+          - { os: ubuntu-24.04-arm, target: linux, platform: linux-arm64, deb-arch: arm64, nsh-archive: nsh-linux-arm64.tar.gz }
+          - { os: ubuntu-24.04, target: web, platform: web, nsh-archive: nsh-linux-x86_64.tar.gz }
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm libclang-dev libgtk-4-dev libwebkitgtk-6.0-dev
+      - name: Set up the WebAssembly toolchain
+        if: matrix.target == 'web'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          echo 'CC_wasm32_unknown_unknown=/usr/bin/clang' >> "$GITHUB_ENV"
+          echo 'AR_wasm32_unknown_unknown=/usr/bin/llvm-ar' >> "$GITHUB_ENV"
+      - name: Set up the Windows toolchain
+        if: runner.os == 'Windows'
+        run: |
+          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+          echo 'RUST_MIN_STACK=268435456' >> "$GITHUB_ENV"
+      # `nsh package --target windows` compiles the installer it writes when Inno Setup is there.
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inno = Join-Path $env:RUNNER_TEMP 'InnoSetup'
+          $bootstrap = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $bootstrap
+          if ((Get-FileHash $bootstrap).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') {
+            throw 'Incorrect Inno Setup checksum'
+          }
+          $process = Start-Process $bootstrap -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$inno`"" -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Inno Setup installation failed: $($process.ExitCode)" }
+          Add-Content $env:GITHUB_PATH $inno
+      - name: Install NSH
+        env:
+          NSH_ARCHIVE: ${{ matrix.nsh-archive }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/nsh-toolchain"
+          cd "$RUNNER_TEMP/nsh-toolchain"
+          url="https://github.com/longbridge/nsh/releases/download/$NSH_VERSION/$NSH_ARCHIVE"
+          curl --fail --silent --show-error --location --retry 3 --output "$NSH_ARCHIVE" "$url"
+          curl --fail --silent --show-error --location --retry 3 --output "$NSH_ARCHIVE.sha256" "$url.sha256"
+          case "$RUNNER_OS" in
+            Windows)
+              sha256sum -c "$NSH_ARCHIVE.sha256"
+              python -m zipfile -e "$NSH_ARCHIVE" .
+              cygpath -w "$PWD/nsh/bin" >> "$GITHUB_PATH"
+              ;;
+            macOS)
+              shasum -a 256 -c "$NSH_ARCHIVE.sha256"
+              tar -xzf "$NSH_ARCHIVE"
+              echo "$PWD/nsh/bin" >> "$GITHUB_PATH"
+              ;;
+            Linux)
+              sha256sum -c "$NSH_ARCHIVE.sha256"
+              tar -xzf "$NSH_ARCHIVE"
+              echo "$PWD/nsh/bin" >> "$GITHUB_PATH"
+              ;;
+          esac
+      - name: Package Petal
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          nsh --version
+          case "$TARGET" in
+            macos) nsh package --target macos --sign - --out .nsh/out ;;
+            linux) nsh package --target linux --format deb --out .nsh/out ;;
+            *) nsh package --target "$TARGET" --out .nsh/out ;;
+          esac
+          find .nsh/out -maxdepth 2 | sort
+      - name: Gather the files (Windows)
+        if: matrix.target == 'windows'
+        run: |
+          mkdir -p dist
+          mv .nsh/out/Petal.zip "dist/Petal-$VERSION-$PLATFORM.zip"
+          setup=$(find .nsh/out -maxdepth 2 -name '*-setup.exe' | head -1)
+          test -n "$setup" || { echo "::error::nsh package wrote no installer"; exit 1; }
+          mv "$setup" "dist/Petal-$VERSION-$PLATFORM-setup.exe"
+      - name: Check the installer installs and uninstalls
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Resolve-Path "dist/Petal-$env:VERSION-$env:PLATFORM-setup.exe").Path
+          $testPath = Join-Path $env:RUNNER_TEMP 'Petal installer smoke test'
+          $process = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$testPath`"" -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Petal installation failed: $($process.ExitCode)" }
+          foreach ($file in @('Petal.exe', 'nsh/bundle.nshc')) {
+            if ((Get-FileHash (Join-Path $testPath $file)).Hash -ne (Get-FileHash ".nsh/out/Petal/$file").Hash) {
+              throw "Installed file does not match the package: $file"
+            }
+          }
+          $uninstaller = Get-ChildItem -LiteralPath $testPath -Filter 'unins*.exe' -File | Select-Object -First 1
+          $process = Start-Process $uninstaller.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or (Test-Path (Join-Path $testPath Petal.exe))) { throw 'Petal uninstall failed' }
+      - name: Gather the files (macOS)
+        if: matrix.target == 'macos'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          app=.nsh/out/Petal.app
+          test "$(lipo -archs "$app/Contents/MacOS/Petal")" = "$ARCH"
+          codesign --verify --deep --strict "$app"
+          mkdir -p dist stage mount
+          ditto -c -k --keepParent "$app" "dist/Petal-$VERSION-$PLATFORM.zip"
+          ditto "$app" stage/Petal.app
+          ln -s /Applications stage/Applications
+          dmg="dist/Petal-$VERSION-$PLATFORM.dmg"
+          hdiutil create -volname 'Petal' -srcfolder stage -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mount" "$dmg"
+          trap 'hdiutil detach "$PWD/mount"' EXIT
+          test "$(readlink mount/Applications)" = /Applications
+          codesign --verify --deep --strict mount/Petal.app
+          cmp "$app/Contents/MacOS/Petal" mount/Petal.app/Contents/MacOS/Petal
+      - name: Gather the files (Linux)
+        if: matrix.target == 'linux'
+        env:
+          DEB_ARCH: ${{ matrix.deb-arch }}
+        run: |
+          set -eu
+          mkdir -p dist
+          mv .nsh/out/Petal.tar.gz "dist/Petal-$VERSION-$PLATFORM.tar.gz"
+          deb=$(find .nsh/out -maxdepth 2 -name '*.deb' | head -1)
+          test -n "$deb" || { echo "::error::nsh package wrote no Debian package"; exit 1; }
+          test "$(dpkg-deb -f "$deb" Architecture)" = "$DEB_ARCH"
+          test "$(dpkg-deb -f "$deb" Version)" = "$VERSION"
+          package=$(dpkg-deb -f "$deb" Package)
+          mv "$deb" "dist/petal_${VERSION}_${DEB_ARCH}.deb"
+          # It installs with what Ubuntu 24.04 has, its program finds its libraries, and it leaves again.
+          sudo apt-get install -y --no-install-recommends "./dist/petal_${VERSION}_${DEB_ARCH}.deb"
+          dpkg -L "$package" | sort
+          program=$(dpkg -L "$package" | while read -r f; do if [ -f "$f" ] && [ -x "$f" ] && file -b "$f" | grep -q '^ELF'; then echo "$f"; break; fi; done)
+          test -n "$program"
+          ldd "$program" > linked.txt
+          if grep 'not found' linked.txt; then exit 1; fi
+          sudo apt-get remove -y "$package"
+      - name: Gather the files (web)
+        if: matrix.target == 'web'
+        run: |
+          set -eu
+          mkdir -p dist
+          site=$(dirname "$(find .nsh/out -maxdepth 2 -name index.html | head -1)")
+          test -s "$site/index.html"
+          tar -czf "dist/Petal-$VERSION-web.tar.gz" -C "$site" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: petal-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Draft the release
+    needs: [prepare, package]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          ls -l
+          test "$(ls | wc -l)" -eq 13
+          sha256sum * | tee SHA256SUMS
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --draft \
+            --title "Petal $VERSION" \
+            --generate-notes

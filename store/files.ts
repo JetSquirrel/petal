@@ -42,10 +42,10 @@ export function exportFolder(): string {
 }
 
 /**
- * Writes `text` to `name` in the Downloads folder, adding " (2)", " (3)", … rather than replacing a file.
+ * Writes `text` (or an image's bytes) to `name` in the Downloads folder, adding " (2)", " (3)", … rather than replacing a file.
  * Resolves with the path written.
  */
-export async function exportFile(name: string, text: string): Promise<string> {
+export async function exportFile(name: string, text: string | Uint8Array): Promise<string> {
   const folder = exportFolder();
   if (!(await fs.exists(folder))) await fs.mkdir(folder, { recursive: true });
   const dot = name.lastIndexOf(".");

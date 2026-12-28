@@ -19,7 +19,7 @@
  */
 import { orient } from "./cypher";
 import { asNumber, plainProps, containsText, type DbNode, type DbRel, type GraphResult, type Table, type Value } from "./model";
-import { EMPTY_SCHEMA, SourceError, type Direction, type ExpandOptions, type GraphSource, type NeighborhoodEntry, type Schema, type SearchSpec } from "./source";
+import { EMPTY_SCHEMA, SourceError, whole, type Direction, type ExpandOptions, type GraphSource, type NeighborhoodEntry, type Schema, type SearchSpec } from "./source";
 
 export interface TigerGraphConnection {
   /** The GSQL server: `http://host:14240`, or `https://…i.tgcloud.io`. */
@@ -332,7 +332,7 @@ export class TigerGraphSource implements GraphSource {
     if (init.body !== undefined) headers["Content-Type"] = init.contentType ?? "application/json";
     let res: Response;
     try {
-      res = await fetch(this.base + path, { method: init.method ?? "GET", headers, body: init.body, signal: controller.signal });
+      res = await whole(await fetch(this.base + path, { method: init.method ?? "GET", headers, body: init.body, signal: controller.signal }));
     } catch (e: any) {
       if (e?.code === "ERR_ACCESS_DENIED") throw new SourceError(`Petal isn't allowed to reach ${e.resource ?? host}. Add its host to capabilities.network in nsh.json.`, "ERR_ACCESS_DENIED");
       if (e?.name === "AbortError") throw new SourceError(`${host} didn't answer within ${TIMEOUT_MS / 1000} seconds.`, "TIMEOUT");

@@ -171,6 +171,87 @@ export function appTests(platform: "windows" | "macos") {
     expect(stats(app.texts())).toBe("1 node, 0 relationships");
   });
 
+  test("the inspector edits a property, adds one, removes one, and deletes the node after asking", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("id:example-Person");
+    await app.type("id:search", "Lattice");
+    await app.submit("id:search");
+    await app.waitFor("text:Added 1 node.");
+    await app.wait(400);
+    await app.drag("id:scene", {});
+    await app.waitFor("id:inspector");
+    // Editing is asked for: no controls until then.
+    expect(app.shows("id:add-property")).toBe(false);
+    await app.press("id:edit-toggle");
+    await app.waitFor("id:add-property");
+
+    await app.press("id:edit-license");
+    await app.waitFor("id:edit-value-value");
+    expect(app.value("id:edit-value-value")).toBe("Apache-2.0");
+    await app.clear("id:edit-value-value");
+    await app.type("id:edit-value-value", "MIT");
+    await app.press("id:edit-value-save");
+    await app.waitUntil(() => app.shows("id:edit-value") === false);
+    expect(app.texts()).toContain("MIT");
+    expect(app.texts()).not.toContain("Apache-2.0");
+
+    await app.press("id:add-property");
+    await app.type("id:add-key", "forks");
+    await app.type("id:add-value-value", "12x");
+    await app.press("id:add-value-type-Integer");
+    await app.press("id:add-value-save");
+    await app.waitFor("text:Enter a whole number.");
+    await app.clear("id:add-value-value");
+    await app.type("id:add-value-value", "12");
+    await app.press("id:add-value-save");
+    await app.waitFor("text:Added forks.");
+    await app.waitFor("id:property-forks");
+
+    await app.press("id:remove-forks");
+    await app.waitFor("text:Removed forks.");
+    expect(app.shows("id:property-forks")).toBe(false);
+
+    await app.press("id:delete-element");
+    await app.waitFor("id:delete-confirm");
+    await app.press("id:delete-confirm-no");
+    expect(stats(app.texts())).toBe("1 node, 0 relationships");
+    await app.press("id:delete-element");
+    await app.press("id:delete-confirm-yes");
+    await app.waitFor("text:Deleted the node and its relationships from the database.");
+    expect(stats(app.texts())).toBe("0 nodes, 0 relationships");
+    // Undo doesn't bring back what the database no longer holds.
+    await app.press("id:undo");
+    expect(stats(app.texts())).toBe("0 nodes, 0 relationships");
+    await app.type("id:search", "Lattice");
+    await app.submit("id:search");
+    await app.waitFor("text:Nothing found.");
+  });
+
+  test("an edit or a delete that was started stays with its node: selecting another starts fresh", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("id:example-Person");
+    await app.press("id:example-Person");
+    await app.press("id:table-toggle");
+    await app.waitFor("id:table-nodes");
+    await app.waitFor("text:Tomás Rocha");
+    await app.press("text:Inês Carvalho");
+    await app.waitFor("id:inspector");
+    await app.press("id:edit-toggle");
+    await app.press("id:edit-name");
+    await app.waitFor("id:edit-value-value");
+    await app.press("id:delete-element");
+    await app.waitFor("id:delete-confirm");
+
+    await app.press("text:Tomás Rocha");
+    await app.waitUntil(() => app.shows("id:delete-confirm") === false);
+    expect(app.shows("id:edit-value-value")).toBe(false);
+    // Editing is still on, for this node.
+    expect(app.shows("id:delete-element")).toBe(true);
+    await app.press("id:edit-name");
+    await app.waitFor("id:edit-value-value");
+    expect(app.value("id:edit-value-value")).toBe("Tomás Rocha");
+  });
+
   test("expand with filters brings in neighbors of one label, with words, up to a limit", async () => {
     const app = await open("./App.tsx", DESKTOP);
     await app.waitFor("id:example-Person");
@@ -368,6 +449,82 @@ export function appTests(platform: "windows" | "macos") {
     await app.waitFor("id:search");
     expect(stats(app.texts())).toBe("2 nodes, 1 relationship");
     expect(JSON.parse(app.storage()["notebook:demo"])).toEqual([{ text: "Company WORKS_AT Person Inês", by: "you" }]);
+  });
+
+  test("rows alone have no Graph tab, and a wheel over a frame's graph scrolls the notebook until the graph is pressed", async () => {
+    const app = await open("./App.tsx", { ...DESKTOP, storage: { settings: JSON.stringify({ mode: "notebook" }) } });
+    await app.waitFor("id:notebook-empty");
+    await app.type("id:notebook-input", "MATCH (p:Person) RETURN p.name AS name LIMIT 3");
+    await app.press("id:notebook-run");
+    await app.waitFor("id:frame-0-table");
+    expect(app.shows("id:frame-0-view-graph")).toBe(false);
+    expect(app.shows("id:frame-0-view-raw")).toBe(true);
+
+    await app.type("id:notebook-input", "Company WORKS_AT Person");
+    await app.press("id:notebook-run");
+    await app.waitFor("id:frame-0-graph-rest");
+    await app.type("id:notebook-input", "Person KNOWS Person");
+    await app.press("id:notebook-run");
+    await app.waitFor("id:frame-1-graph-rest");
+
+    const top = () => app.layout("id:frame-0")!.y;
+    const before = top();
+    await app.wheel("id:frame-0-graph-rest", { y: 120 });
+    expect(top()).toBe(before - 120);
+
+    await app.hover("id:frame-0-graph-rest");
+    await app.press("id:frame-0-graph-rest");
+    expect(app.shows("id:frame-0-graph-rest")).toBe(false);
+    await app.wheel("id:frame-0-graph", { y: 120 });
+    expect(top()).toBe(before - 120);
+
+    // It rests once the pointer leaves, wakes while Ctrl is held over it, and rests again once Ctrl is let go.
+    await app.hover("id:notebook-input");
+    expect(app.shows("id:frame-0-graph-rest")).toBe(true);
+    await app.keyboard.down("ctrl");
+    await app.hover("id:frame-0-graph-rest");
+    expect(app.shows("id:frame-0-graph-rest")).toBe(false);
+    await app.wheel("id:frame-0-graph", { y: 120 });
+    expect(top()).toBe(before - 120);
+    await app.keyboard.up("ctrl");
+    await app.hover("id:frame-0-graph");
+    expect(app.shows("id:frame-0-graph-rest")).toBe(true);
+    await app.wheel("id:frame-0-graph-rest", { y: 120 });
+    expect(top()).toBe(before - 240);
+  });
+
+  test("a query is saved under a name, opens from the sidebar in a tab, and is deleted", async () => {
+    const app = await open("./App.tsx", { ...DESKTOP, storage: { settings: JSON.stringify({ mode: "notebook" }) } });
+    await app.waitFor("id:notebook-empty");
+    expect(app.enabled("id:query-save-open")).toBe(false);
+    await app.type("id:notebook-input", "Company WORKS_AT Person");
+    await app.press("id:query-save-open");
+    await app.waitFor("id:query-save-name");
+    await app.type("id:query-save-name", "Who works where");
+    await app.press("id:query-save-confirm");
+    await app.waitFor("text:Saved the query as “Who works where”.");
+    expect(JSON.parse(app.storage()["saved-queries:demo"]).map((q: { name: string; text: string }) => [q.name, q.text])).toEqual([
+      ["Who works where", "Company WORKS_AT Person"],
+    ]);
+
+    await app.press("id:sidebar-tab-history");
+    await app.press("id:sidebar-queries-saved");
+    await app.waitFor("id:sidebar-saved-Who works where");
+    await app.press("id:sidebar-saved-Who works where");
+    await app.waitFor("id:notebook-tab-1");
+    expect(app.value("id:notebook-input")).toBe("Company WORKS_AT Person");
+
+    await app.press("id:sidebar-saved-delete-Who works where");
+    await app.waitFor("id:sidebar-saved-empty");
+    expect(JSON.parse(app.storage()["saved-queries:demo"])).toEqual([]);
+  });
+
+  test("the Schema workspace lists a label's properties from a sample", async () => {
+    const app = await open("./App.tsx", { ...DESKTOP, storage: { settings: JSON.stringify({ mode: "schema" }) } });
+    await app.waitFor("id:schema-graph");
+    await app.press("id:schema-entry-Person");
+    await app.waitFor("id:schema-property-name");
+    expect(app.texts().some((t) => /^\d+, from \d+ sampled$/.test(t))).toBe(true);
   });
 
   test("frames stack newest first, run again, fold and close; the notebook comes back next time", async () => {

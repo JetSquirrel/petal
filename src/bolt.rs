@@ -32,9 +32,11 @@ mod imp {
     }
 
     /// `host:port` of a Bolt URI (7687 when it names none).
-    fn address(uri: &str) -> String {
+    pub(crate) fn address(uri: &str) -> String {
         let rest = uri.split_once("://").map_or(uri, |(_, r)| r);
         let host = rest.split(['/', '?']).next().unwrap_or(rest);
+        // Without `user:password@`, which neo4rs ignores and an error message must not repeat.
+        let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
         if host.rsplit_once(':').is_some_and(|(_, p)| p.parse::<u16>().is_ok()) { host.to_string() } else { format!("{host}:7687") }
     }
 
@@ -207,8 +209,21 @@ mod imp {
                 let (time, offset) = <(chrono::NaiveTime, chrono::FixedOffset)>::from(t.clone());
                 text("Time", format!("{time}{offset}"))
             }
-            BoltType::Duration(d) => text("Duration", format!("{:?}", std::time::Duration::from(d.clone()))),
+            BoltType::Duration(d) => text("Duration", duration(&format!("{d:?}"))),
         }
+    }
+
+    /// A Bolt duration as ISO 8601 (`P1M2DT-3.5S`), from its `Debug` text: neo4rs keeps the four fields to
+    /// itself, and its conversion to `std::time::Duration` reads a negative one as a huge positive one.
+    pub(crate) fn duration(debug: &str) -> String {
+        let fields: Vec<i64> = debug.split("value: ").skip(1).filter_map(|s| s.split([' ', '}', ',']).next()?.parse().ok()).collect();
+        let [months, days, seconds, nanos] = fields[..] else { return debug.to_string() };
+        // Seconds and nanoseconds as one number, so -1 s and 500 ms read as -0.5 s.
+        let total = i128::from(seconds) * 1_000_000_000 + i128::from(nanos);
+        let (sign, total) = if total < 0 { ("-", -total) } else { ("", total) };
+        let (whole, frac) = (total / 1_000_000_000, total % 1_000_000_000);
+        let frac = if frac == 0 { String::new() } else { format!(".{frac:09}").trim_end_matches('0').to_string() };
+        format!("P{months}M{days}DT{sign}{whole}{frac}S")
     }
 
     fn temporal<E>(kind: &str, value: Result<String, E>, raw: &BoltType) -> Json {

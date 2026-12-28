@@ -179,6 +179,11 @@ test("the demo database runs Cypher with its own nodes and relationships, and on
   expect(cypherWrite("MATCH (n) RETURN n.created, 'SET'")).toBe(null);
   expect(cypherWrite("MATCH (n) // DELETE n\nRETURN n")).toBe(null);
   expect(cypherWrite("MATCH (n) DETACH DELETE n")).toBe("DETACH DELETE");
+  // A comment's opening inside a string is text, and doesn't hide what follows it.
+  expect(cypherWrite("MATCH (n) WHERE n.url <> 'http://x' SET n.name = 'y' RETURN n")).toBe("SET");
+  expect(cypherWrite("MATCH (n) WHERE n.a <> '/*' DETACH DELETE n RETURN '*/'")).toBe("DETACH DELETE");
+  expect(cypherWrite("MATCH (n) /* ' */ DELETE n // '")).toBe("DELETE");
+  expect(cypherWrite("MATCH (n) RETURN n.set, n.`create`")).toBe(null);
   await expect(db.search({ kind: "raw", statement: "MERGE (n:Person {name: 'X'})" }, 10)).rejects.toThrow(/read-only, so MERGE/);
 });
 
@@ -213,6 +218,7 @@ import {
   ngqlNeighborhood,
   ngqlSearch,
   ngqlString,
+  parseGateway,
   sessionCookie,
   splitHostPort,
   vidLiteral,
@@ -241,6 +247,20 @@ test("builds nGQL that returns vertices and edges as columns", () => {
   // a, a backslash, b, a quote, a line break → each escaped C-style inside double quotes
   expect(ngqlString('a\\b"\n')).toBe('"a\\\\b\\"\\n"');
   expect(parsePhrase("GO FROM 'player100' OVER follow", nebulaSchema, "nGQL")?.kind).toBe("raw");
+});
+
+test("a 64-bit vertex ID or property comes through the gateway's JSON exact", () => {
+  const text = '{"code":0,"data":{"tables":[{"_verticesParsedList":[{"vid":-7391649757168799460,"tags":["t"],"properties":{"t":{"big":9007199254740993,"n":42,"f":-1.5e-3,"s":"id 9007199254740993 \\" 12345678901234567890"}}}],"_edgesParsedList":[{"srcID":-7391649757168799460,"dstID":9007199254740993,"edgeName":"e","rank":0,"properties":{}}]}]}}';
+  const data = (parseGateway(text) as { data: Parameters<typeof gatewayGraph>[0] }).data;
+  const g = gatewayGraph({ headers: [], tables: data.tables });
+  expect(g.nodes[0].id).toBe("-7391649757168799460");
+  expect(vidLiteral(g.nodes[0].id, "int")).toBe("-7391649757168799460");
+  expect(g.nodes[0].properties.big).toEqual({ type: "Integer", value: "9007199254740993" });
+  expect(g.nodes[0].properties.n).toEqual({ type: "Integer", value: "42" });
+  expect(g.nodes[0].properties.f).toEqual({ type: "Float", value: -0.0015 });
+  expect(valueText(g.nodes[0].properties.s)).toBe('id 9007199254740993 " 12345678901234567890');
+  expect(g.rels[0]).toEqual({ id: "-7391649757168799460|e|0|9007199254740993", type: "e", start: "-7391649757168799460", end: "9007199254740993", properties: {} });
+  expect(parseGateway('{"code":0,"data":[1,-2,3.25,true,null,"x"]}')).toEqual({ code: 0, data: [1, -2, 3.25, true, null, "x"] });
 });
 
 test("reads the gateway's vertices and edges", () => {

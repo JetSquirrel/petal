@@ -170,6 +170,8 @@ export async function callTool(host: ToolHost, name: string, args: Record<string
   const source = host.source();
   const show = args.show === true;
   const withScene = async (result: GraphResult, extra: Record<string, unknown> = {}) => {
+    // The person moved to another database while this ran: its result is not that database's, nor its scene's.
+    if (host.source() !== source) return fail("The person switched Petal to another database while this ran. Call get_schema to see what is connected now, then try again.");
     const out: Record<string, unknown> = { ...extra, ...describeResult(result) };
     if (show) out.addedToScene = await host.show(result);
     return ok(out);
@@ -286,7 +288,7 @@ export function code(statement: string, language: string | null): string {
   return out;
 }
 
-const CYPHER_WRITES = /(?<![.\w$])(CREATE|MERGE|INSERT|UPDATE|UPSERT|DELETE|DETACH|SET|REMOVE|DROP|FOREACH|LOAD\s+CSV|ALTER|RENAME|GRANT|REVOKE|DENY|IN\s+TRANSACTIONS)(?![\w$])/i;
+const CYPHER_WRITES = /(?<![.\w$])(CREATE|MERGE|INSERT|UPDATE|UPSERT|DELETE|DETACH|SET|REMOVE|DROP|FOREACH|LOAD\s+CSV|ALTER|RENAME|GRANT|REVOKE|DENY|IN\s+TRANSACTIONS|(?:START|STOP)\s+DATABASE|TERMINATE\s+TRANSACTIONS?|FREE\s+MEMORY|STORAGE\s+MODE|LOCK\s+DATA\s+DIRECTORY|UNLOCK\s+DATA\s+DIRECTORY)(?![\w$])/i;
 const NGQL_WRITES = /(?<![.\w$])(INSERT|UPDATE|UPSERT|DELETE|CREATE|DROP|ALTER|CLEAR|REBUILD|SUBMIT|DOWNLOAD|INGEST|GRANT|REVOKE|KILL|BALANCE|ADD|REMOVE|SIGN|MERGE|RESTORE)(?![\w$])/i;
 // Scripts go to the server as Groovy, so the graph's own methods (`graph.addVertex`, `it.remove()`) count too.
 const GREMLIN_WRITES = /(\baddV|\baddE|\bmergeV|\bmergeE|\baddVertex|\baddEdge|\.\s*drop|\.\s*property|\.\s*io|\.\s*sideEffect|\.\s*remove|\.\s*tx)\s*\(/;
