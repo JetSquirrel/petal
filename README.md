@@ -36,13 +36,11 @@ Downloads (exports).
 
 ## Releases
 
-[Petal 0.2.0](https://github.com/JetSquirrel/petal/releases/tag/v0.2.0) has Windows installers (`.exe`), macOS disk
+[Petal 0.3.0](https://github.com/JetSquirrel/petal/releases/tag/v0.3.0) has Windows installers (`.exe`), macOS disk
 images (`.dmg`), and Debian and Ubuntu packages (`.deb`) for x86-64 and ARM64. The release also includes portable
 archives, a static web bundle, and SHA-256 checksum files. The macOS apps use ad hoc signing. The Linux builds
-target Ubuntu 24.04 with GTK 4 and WebKitGTK 6.0.
-
-This README describes the main branch, which is ahead of 0.2.0: the Schema workspace, ArcadeDB, FalkorDB and SPARQL endpoints, for example,
-aren't in that release. Run Petal from a checkout to use them.
+target Ubuntu 24.04 with GTK 4 and WebKitGTK 6.0. `.github/workflows/release.yml` builds them all when a
+`v<version>` tag is pushed, and drafts the release.
 
 ## What it does
 
@@ -426,7 +424,7 @@ nsh.json, theme.json  the app's settings and design tokens (light and dark)
 Cargo.toml, src/      the Rust crate, `petal/native` in TSX: `HawDb` and `HawDbHelper` (hawdb.rs), `BoltClient`
                       (bolt.rs), `RespClient` (resp.rs, the Redis protocol) and `McpServer` (mcp.rs, the MCP server's HTTP endpoint on 127.0.0.1)
 hawdb-helper/         `petal-hawdb`, the HawDB program the desktops download (a workspace of its own), and
-                      pin.sh; .github/workflows/hawdb-helper.yml releases it
+                      pin.sh; .github/workflows/hawdb-helper.yml releases it, and release.yml releases Petal
 ui/                   Petal's own styled components (Button, IconButton, TextField, Segmented, Popover, Icon, …)
 components/           the screens' parts: SearchBar, PerspectivePanel, Scene, SceneTable, ScenesMenu, Inspector,
                       Notebook, QueryHistory, SchemaWorkspace, ConnectDialog, McpDialog, Header

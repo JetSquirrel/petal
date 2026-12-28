@@ -1,8 +1,8 @@
 {
   "name": "Petal",
   "id": "dev.petal.app",
-  "version": "0.2.0",
-  "build": 2,
+  "version": "0.3.0",
+  "build": 3,
   "icon": "assets/petal.png",
   "nsh": ">=0.11",
   "theme": "theme.json",
