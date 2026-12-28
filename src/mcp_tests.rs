@@ -106,3 +106,23 @@ fn a_port_in_use_says_so() {
     assert!(err.contains("in use"), "{err}");
     first.stop();
 }
+
+#[test]
+fn a_web_pages_request_is_refused_before_its_body_is_read() {
+    assert_eq!(imp::from_a_web_page(None, Some("127.0.0.1:7470")), None);
+    assert_eq!(imp::from_a_web_page(Some("http://localhost:3000"), Some("LOCALHOST:7470")), None);
+    assert_eq!(imp::from_a_web_page(Some("http://[::1]:3000"), Some("[::1]:7470")), None);
+    assert!(imp::from_a_web_page(Some("https://example.com"), Some("127.0.0.1:7470")).is_some());
+    assert!(imp::from_a_web_page(Some("null"), Some("127.0.0.1")).is_some());
+    assert!(imp::from_a_web_page(Some("localhost"), None).is_some());
+    assert!(imp::from_a_web_page(None, Some("rebound.example.com:7470")).is_some());
+
+    let server = block_on(imp::start(0)).unwrap();
+    // The body it announces never comes: the answer doesn't wait for it, and TSX never sees the request.
+    let head = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://example.com\r\nContent-Length: 4000000\r\n\r\n";
+    let answer = send(server.port, head.to_string()).join().unwrap();
+    assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
+    assert!(answer.contains("https://example.com"));
+    server.stop();
+    assert!(block_on(server.clone().next()).is_none());
+}

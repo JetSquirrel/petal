@@ -17,13 +17,16 @@ import { PuppyGraphSource } from "../graph/puppygraph";
 import { TigerGraphSource } from "../graph/tigergraph";
 import { SparqlSource } from "../graph/sparql";
 import { Neo4jSource } from "../graph/neo4j";
-import { mergeResults, type DbNode, type GraphResult } from "../graph/model";
+import type { ElementRef, ScalarValue } from "../graph/edit";
+import { mergeResults, type DbNode, type DbRel, type GraphResult } from "../graph/model";
 import { parsePhrase, phraseOf } from "../graph/phrase";
 import { createMcp } from "./mcp";
-import { createNotebook, NOTEBOOK_LIMIT, type FrameAuthor } from "./notebook";
+import { createNotebook, frameTable, NOTEBOOK_LIMIT, tableCsv, tableRecords, type Frame, type FrameAuthor } from "./notebook";
 import { notebookFile, parseNotebookFile } from "./notebookFile";
 import { EMPTY_SCHEMA, errorMessage, type Direction, type GraphSource, type Schema, type SearchSpec } from "../graph/source";
 import { createPerspective } from "./perspective";
+import { createSavedQueries } from "./savedQueries";
+import { PROPERTY_SAMPLE, summarizeProperties, type PropertySample } from "./schemaProperties";
 import { createScene } from "./scene";
 import { createSavedScenes, layoutOf, parseSceneFile, sceneFile, type NodePlace, type SavedScene } from "./savedScenes";
 import { exportFile, fileStamp, filesAvailable, pickJsonFile, safeFileName } from "./files";
@@ -72,6 +75,8 @@ const OLD_CONNECTION_KEY = "connection";
 const CONNECTIONS_KEY = "connections";
 /** The most nodes a scene holds (Bloom's default): nsh-graph 0.4 loads large scenes in slices and settles 13 000 nodes in ~4 s. */
 export const SCENE_LIMIT = 10_000;
+/** The most bytes an exported image holds (what one file write takes). */
+const IMAGE_BYTES = 8 * 1024 * 1024;
 
 const DEFAULT_SETTINGS: Settings = { limit: 100, layout: "force", labelMode: "auto", edgeLabels: false, mode: "explore", table: false };
 
@@ -125,6 +130,11 @@ export function createAppStore(options: AppStoreOptions = {}) {
     limit: () => settings().limit,
     onResult: (r) => perspective.register(r.nodes.flatMap((n) => n.labels)),
   });
+
+  const savedQueries = createSavedQueries();
+  /** The properties sampled for a label (`label:Person`) or relationship type (`rel:WORKS_AT`) of this database. */
+  const propertySamples = signal<Map<string, PropertySample>>(new Map());
+  const samplesInFlight = new Map<string, Promise<PropertySample>>();
 
   /** Whether HawDB runs here, and while it downloads. */
   const hawDb = signal<HawDbState | "downloading">(hawDbState());
@@ -182,6 +192,9 @@ export function createAppStore(options: AppStoreOptions = {}) {
   }
 
   /** Switches to `next`: loads its schema and perspective, and empties the scene. */
+  /** Counts the databases asked for (`connect`, `useDemo`): only the last one asked for is switched to. */
+  let connectAttempt = 0;
+
   async function use(next: GraphSource, initialSchema?: Schema) {
     const version = ++sourceVersion;
     const previous = source();
@@ -196,9 +209,11 @@ export function createAppStore(options: AppStoreOptions = {}) {
       scene.reset();
       places.set(null);
       graph.clearSelection();
+      forgetSamples();
+      editing.set(false);
     });
     try {
-      await Promise.all([perspective.load(next.key), notebook.load(next.key), scenes.load(next.key)]);
+      await Promise.all([perspective.load(next.key), notebook.load(next.key), scenes.load(next.key), savedQueries.load(next.key)]);
       const s = initialSchema ?? await next.schema();
       if (sourceVersion !== version) return;
       batch(() => {
@@ -226,6 +241,7 @@ export function createAppStore(options: AppStoreOptions = {}) {
       if (sourceVersion !== version) return;
       batch(() => {
         schema.set(next);
+        forgetSamples();
         perspective.register(next.labels.map((label) => label.name));
         connection.set("ready");
         connectionError.set(null);
@@ -235,6 +251,38 @@ export function createAppStore(options: AppStoreOptions = {}) {
     } finally {
       if (sourceVersion === version) schemaRefreshing.set(false);
     }
+  }
+
+  function forgetSamples() {
+    samplesInFlight.clear();
+    propertySamples.set(new Map());
+  }
+
+  /**
+   * The properties of a label's nodes or a relationship type's relationships, from a sample of
+   * `PROPERTY_SAMPLE` of them, read once per connection (and again after the schema is refreshed).
+   */
+  function sampleProperties(kind: "label" | "relationship", name: string): Promise<PropertySample> {
+    const key = `${kind === "label" ? "label" : "rel"}:${name}`;
+    const known = propertySamples().get(key);
+    if (known) return Promise.resolve(known);
+    const running = samplesInFlight.get(key);
+    if (running) return running;
+    const version = sourceVersion;
+    const spec: SearchSpec =
+      kind === "label" ? { kind: "pattern", nodes: [{ label: name }], rels: [] } : { kind: "pattern", nodes: [{}, {}], rels: [{ type: name }] };
+    const work = source()
+      .search(spec, PROPERTY_SAMPLE)
+      .then((result) => {
+        const sample = summarizeProperties(kind === "label" ? result.nodes.filter((n) => n.labels.includes(name)) : result.rels.filter((r) => r.type === name));
+        if (sourceVersion === version && samplesInFlight.get(key) === work) propertySamples.update((m) => new Map(m).set(key, sample));
+        return sample;
+      })
+      .finally(() => {
+        if (samplesInFlight.get(key) === work) samplesInFlight.delete(key);
+      });
+    samplesInFlight.set(key, work);
+    return work;
   }
 
   async function start() {
@@ -334,6 +382,7 @@ export function createAppStore(options: AppStoreOptions = {}) {
    */
   async function connect(form: ConnectionForm, entry: { id?: string; name?: string } = {}): Promise<string | null> {
     const reopening = form.kind === "hawdb" && holdsHawDbFolder(form.path);
+    const attempt = ++connectAttempt;
     try {
       const next = await openSource(form);
       let initialSchema: Schema;
@@ -342,6 +391,11 @@ export function createAppStore(options: AppStoreOptions = {}) {
       } catch (error) {
         next.close?.();
         throw error;
+      }
+      // A slow server that answers after the person moved on to another database doesn't take them back.
+      if (attempt !== connectAttempt) {
+        next.close?.();
+        return "Another database was opened in the meantime.";
       }
       const { password: _p, loadDemo: _l, ...rest } = form as ConnectionForm & { password?: string; loadDemo?: boolean };
       const saved = saveConnection(
@@ -360,6 +414,7 @@ export function createAppStore(options: AppStoreOptions = {}) {
   }
 
   async function useDemo() {
+    connectAttempt++;
     activeConnection.set(null);
     await use(new DemoSource());
     notify("Switched to the demo graph.");
@@ -593,6 +648,36 @@ export function createAppStore(options: AppStoreOptions = {}) {
     await exportText(`Petal scene ${fileStamp()}.json`, sceneFile(snapshot(""), source().kind), `the scene (${n} ${n === 1 ? "node" : "nodes"})`);
   }
 
+  /** Writes a frame's rows to a CSV or JSON file: the query's own columns, every row it returned. */
+  async function exportFrame(frame: Frame, format: "csv" | "json") {
+    if (!frame.result) return;
+    const table = frameTable(frame.result);
+    if (table.rows.length === 0) return notify("The result has no rows to export.");
+    const n = table.rows.length;
+    const text = format === "csv" ? tableCsv(table) : JSON.stringify(tableRecords(table), null, 2);
+    await exportText(`Petal result ${fileStamp()}.${format}`, text, `${n} ${n === 1 ? "row" : "rows"}`);
+  }
+
+  /** Writes the scene to a PNG in Downloads: the whole graph as the canvas draws it, not only what is in view. */
+  async function exportImage() {
+    if (scene.nodes().size === 0) return notify("The scene is empty.");
+    if (!filesAvailable()) return notify("Images can be exported from the desktop apps.", "error");
+    try {
+      let bytes = new Uint8Array(0);
+      // A file holds 8 MiB at most: a scene too big for that at double scale is drawn at single scale.
+      for (const scale of [2, 1]) {
+        const blob = await graph.toImage({ scale });
+        bytes = new Uint8Array(await blob.arrayBuffer());
+        if (bytes.length <= IMAGE_BYTES) break;
+      }
+      if (bytes.length > IMAGE_BYTES) return notify("The scene is too large for one image. Dismiss some nodes and try again.", "error");
+      const path = await exportFile(safeFileName(`Petal scene ${fileStamp()}.png`), bytes);
+      notify(`Exported the image to ${path}`);
+    } catch (e) {
+      notify(`Couldn't export the image: ${errorMessage(e)}`, "error");
+    }
+  }
+
   /** Writes the notebook's queries (not their results) to a file (`petal-notebook/1`). */
   async function saveNotebook() {
     const cells = notebook.cells();
@@ -655,6 +740,70 @@ export function createAppStore(options: AppStoreOptions = {}) {
       return notify("Couldn't read the clipboard.", "error");
     }
     openParsed(text, "the pasted scene", "The clipboard doesn't hold a Petal scene.");
+  }
+
+  /** Whether the inspector's editing controls show. Off on every new connection: editing is asked for, not stumbled into. */
+  const editing = signal(false);
+  const canEdit = () => source().editor !== undefined;
+
+  /** The scene's copy of an element, to change as the database's was. */
+  function inScene(element: ElementRef): DbNode | DbRel | undefined {
+    return element.kind === "node" ? scene.nodes().get(element.id) : scene.rels().get(element.id);
+  }
+
+  function withProperties(element: ElementRef, change: (properties: Record<string, DbNode["properties"][string]>) => void) {
+    const current = inScene(element);
+    if (!current) return;
+    const properties = { ...current.properties };
+    change(properties);
+    const next = { ...current, properties };
+    scene.applyEdit(element.kind === "node" ? { changedNodes: [next as DbNode] } : { changedRels: [next as DbRel] });
+  }
+
+  /** Runs an edit on the database, then on the scene. Resolves with null, or what went wrong. */
+  async function edit(work: (editor: NonNullable<GraphSource["editor"]>) => Promise<void>, then: () => void): Promise<string | null> {
+    const editor = source().editor;
+    if (!editor) return "This connection can't be edited from Petal.";
+    const version = sourceVersion;
+    try {
+      await work(editor);
+    } catch (e) {
+      return errorMessage(e);
+    }
+    if (sourceVersion !== version) return null;
+    then();
+    forgetSamples();
+    return null;
+  }
+
+  function setProperty(element: ElementRef, key: string, value: ScalarValue): Promise<string | null> {
+    return edit(
+      (editor) => editor.setProperty(element, key, value),
+      () => withProperties(element, (p) => (p[key] = value)),
+    );
+  }
+
+  function removeProperty(element: ElementRef, key: string): Promise<string | null> {
+    return edit(
+      (editor) => editor.removeProperty(element, key),
+      () => withProperties(element, (p) => delete p[key]),
+    );
+  }
+
+  /** Deletes a node (with its relationships) or a relationship from the database, and from the scene. */
+  async function deleteElement(element: ElementRef): Promise<string | null> {
+    const error = await edit(
+      (editor) => editor.remove(element),
+      () => {
+        graph.clearSelection();
+        scene.applyEdit(element.kind === "node" ? { removedNodes: [element.id] } : { removedRels: [element.id] });
+      },
+    );
+    if (!error) {
+      notify(element.kind === "node" ? "Deleted the node and its relationships from the database." : "Deleted the relationship from the database.");
+      void refreshSchema();
+    }
+    return error;
   }
 
   function clearScene() {
@@ -725,6 +874,16 @@ export function createAppStore(options: AppStoreOptions = {}) {
     importScene,
     saveNotebook,
     openNotebook,
+    exportFrame,
+    exportImage,
+    editing,
+    canEdit,
+    setProperty,
+    removeProperty,
+    deleteElement,
+    savedQueries,
+    propertySamples,
+    sampleProperties,
     exportText,
     filesAvailable,
     setMode,

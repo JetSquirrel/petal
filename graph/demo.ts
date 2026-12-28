@@ -2,6 +2,7 @@
  * The demo database: Petal's built-in graph, answered in memory with the same semantics as the Cypher
  * Petal sends to Neo4j, so everything but raw Cypher works without a server.
  */
+import type { ElementRef, GraphEditor } from "./edit";
 import { demoGraph, type DemoNode } from "./demoData";
 import { fromPlain, containsText, type DbNode, type DbRel, type GraphResult, type Value } from "./model";
 import {
@@ -54,6 +55,33 @@ export class DemoSource implements GraphSource {
       push(this.out, r.from, rel);
       push(this.in, r.to, rel);
     });
+  }
+
+  /**
+   * Edits change this copy of the demo graph, until Petal restarts. Cypher on the demo graph runs on HawDB's
+   * own copy, which keeps the original.
+   */
+  readonly editor: GraphEditor = {
+    setProperty: async (element, key, value) => {
+      this.element(element).properties[key] = value;
+    },
+    removeProperty: async (element, key) => {
+      delete this.element(element).properties[key];
+    },
+    remove: async (element) => {
+      this.element(element);
+      const gone = (r: DbRel) => (element.kind === "rel" ? r.id === element.id : r.start === element.id || r.end === element.id);
+      this.rels = this.rels.filter((r) => !gone(r));
+      for (const m of [this.out, this.in]) for (const [id, list] of m) m.set(id, list.filter((r) => !gone(r)));
+      if (element.kind === "node") this.nodes.delete(element.id);
+      this.cachedSchema = undefined;
+    },
+  };
+
+  private element(ref: ElementRef): DbNode | DbRel {
+    const found = ref.kind === "node" ? this.nodes.get(ref.id) : this.rels.find((r) => r.id === ref.id);
+    if (!found) throw new SourceError("It is no longer in the database. Nothing was changed.", "GONE");
+    return found;
   }
 
   private async later<T>(value: T): Promise<T> {
@@ -234,11 +262,10 @@ function push<K, V>(m: Map<K, V[]>, k: K, v: V) {
 
 /** The clause that makes `statement` a write (outside strings and comments), or null for a read. */
 export function cypherWrite(statement: string): string | null {
-  const code = statement
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/\/\/[^\n]*/g, " ")
-    .replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`/g, "''");
-  const m = /\b(CREATE|MERGE|DELETE|DETACH\s+DELETE|SET|REMOVE|DROP|LOAD\s+CSV|CALL)\b/i.exec(code);
+  // One pass, so whichever starts first wins: a `//` inside a string is text, a quote inside a comment is not.
+  const code = statement.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`]|``)*`|\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\n]*/g, " '' ");
+  // Not after a dot: `n.set` is a property.
+  const m = /(?<![.\w$])(CREATE|MERGE|DELETE|DETACH\s+DELETE|SET|REMOVE|DROP|LOAD\s+CSV|CALL)\b/i.exec(code);
   return m ? m[1].toUpperCase().replace(/\s+/g, " ") : null;
 }
 

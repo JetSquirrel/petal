@@ -18,7 +18,7 @@
 import { expandStatement, neighborhoodStatement, relationshipsAmongStatement, searchStatement, type Statement } from "./cypher";
 import { IriNames } from "./iriNames";
 import { asNumber, fromPlain, plainProps, valueText, type DbNode, type DbRel, type GraphResult, type Value } from "./model";
-import { EMPTY_SCHEMA, SourceError, type ExpandOptions, type GraphSource, type NeighborhoodEntry, type Schema, type SearchSpec } from "./source";
+import { EMPTY_SCHEMA, SourceError, whole, type ExpandOptions, type GraphSource, type NeighborhoodEntry, type Schema, type SearchSpec } from "./source";
 
 export interface NeptuneConnection {
   /**
@@ -402,7 +402,7 @@ async function request(url: string, init: RequestInit, analytics: boolean): Prom
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   const host = url.replace(/^[a-z]+:\/\//i, "").replace(/\/.*$/, "");
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await whole(await fetch(url, { ...init, signal: controller.signal }));
   } catch (e: any) {
     if (e?.code === "ERR_ACCESS_DENIED") {
       throw new SourceError(`Petal isn't allowed to reach ${e.resource ?? url}. Add its host to capabilities.network in nsh.json.`, "ERR_ACCESS_DENIED");

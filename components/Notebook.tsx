@@ -3,7 +3,7 @@
  * newest first. A frame shows its result as a graph, a table or the raw rows, says how long it took, and can
  * run again, be edited, bring its result into the scene, fold, or close. Ctrl/⌘ + Enter runs.
  */
-import { colorScheme, computed, effect, keymap, Scroll, signal, Text, View, type ViewRef } from "nsh";
+import { colorScheme, computed, effect, keymap, platform, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import { DataTable, Editor, Tab, Tabs, type EditorDecoration, type EditorRef, type EditorToken } from "nsh/base";
 import { createGraphController, GraphView } from "nsh-graph";
 import { nodeCaption, valueKind, valueText, type DbNode, type DbRel } from "../graph/model";
@@ -13,7 +13,7 @@ import { useStore } from "../store/app";
 import { cellText, frameSummary, frameTable, tableRecords, type Frame, type FrameView } from "../store/notebook";
 import { paletteColor } from "../store/perspective";
 import { sceneGraphData } from "../store/sceneGraph";
-import { Badge, Button, Icon, IconButton, Spinner, Surface } from "../ui";
+import { Badge, Button, Icon, IconButton, Popover, Spinner, Surface, TextField } from "../ui";
 import { Notice } from "./Scene";
 
 const VIEWS: { value: FrameView; label: string; icon: "graph" | "table" | "code" }[] = [
@@ -78,6 +78,8 @@ function usePropertyKeys() {
         take(r.properties);
       }
     }
+    // What the Schema workspace sampled for the labels and types looked at.
+    for (const sample of store.propertySamples().values()) for (const p of sample.properties) keys.add(p.key);
     return [...keys].sort();
   });
 }
@@ -105,6 +107,18 @@ function QueryCode(props: {
   const language = () => store.source().language;
   const decorations = computed(() => highlight(props.value, language(), store.schema()));
   let editor: EditorRef | undefined;
+  // The editor is given its text once, and after that only a text that isn't its own: what it reported is
+  // not passed back. NSH's editor takes a `value` it reported earlier for the app's own text until one echo
+  // has come back in step, so a burst of typing (or a busy moment) had an early echo undo what was typed
+  // since and throw the caret back.
+  const initial = props.value;
+  let reported = initial;
+  effect(() => {
+    const value = props.value;
+    if (value === reported) return;
+    reported = value;
+    editor?.setValue(value);
+  });
   const triggers = () => (language() === "Gremlin" ? ["."] : language() === "SPARQL" ? ["<"] : language() ? [":", "."] : []);
   return (
     <Editor
@@ -112,8 +126,11 @@ function QueryCode(props: {
         editor = r;
         props.ref?.(r);
       }}
-      value={props.value}
-      onChange={(e) => props.onChange?.(e.value)}
+      value={initial}
+      onChange={(e) => {
+        reported = e.value;
+        props.onChange?.(e.value);
+      }}
       readOnly={props.readOnly}
       language={editorLanguage(language())}
       highlighting={false}
@@ -233,6 +250,7 @@ function QueryEditor() {
         <Icon name="code" size={14} tone="muted-foreground" />
         <Text class="flex-1 text-xs font-medium text-muted-foreground">{language() ?? "Search phrase"}</Text>
         <Text class="text-xs text-muted-foreground">{keymap.label("mod+enter")}</Text>
+        <SaveQuery text={nb.activeDraft()} />
         <Button size="sm" variant="primary" icon="play" label="Run" disabled={!nb.activeDraft().trim()} onPress={() => nb.runDraft()} testID="notebook-run" />
       </View>
       <View
@@ -259,6 +277,92 @@ function QueryEditor() {
         />
       </View>
     </View>
+  );
+}
+
+/** Keeps the editor's query under a name, in the sidebar's saved queries for this database. */
+function SaveQuery(props: { text: string }) {
+  const store = useStore();
+  const open = signal(false);
+  const name = signal("");
+  const error = signal<string | null>(null);
+  const save = () => {
+    const e = store.savedQueries.save(name(), props.text);
+    error.set(e);
+    if (e) return;
+    store.notify(`Saved the query as “${name().trim()}”.`);
+    name.set("");
+    open.set(false);
+  };
+  return (
+    <Popover
+      open={open()}
+      onOpenChange={(o) => {
+        open.set(o);
+        if (o) error.set(null);
+      }}
+      placement="bottom"
+      align="end"
+      width={280}
+      testID="query-save"
+      trigger={<IconButton size="sm" icon="bookmark" label="Save this query" disabled={!props.text.trim()} selected={open()} testID="query-save-open" />}
+    >
+      <View class="gap-2">
+        <Text class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Save this query</Text>
+        <View class="flex-row gap-1.5">
+          <TextField
+            size="sm"
+            value={name()}
+            onChange={(v) => {
+              name.set(v);
+              error.set(null);
+            }}
+            onSubmit={save}
+            placeholder="Name"
+            accessibilityLabel="Query name"
+            class="flex-1"
+            testID="query-save-name"
+          />
+          <Button size="sm" variant="primary" label="Save" disabled={!name().trim() || !props.text.trim()} onPress={save} testID="query-save-confirm" />
+        </View>
+        <If when={error()}>{(e) => <Text class="text-xs text-destructive" testID="query-save-error">{e()}</Text>}</If>
+        <If when={!error() && store.savedQueries.named(name()) !== undefined}>
+          <Text class="text-xs text-muted-foreground">Saving replaces the query of that name.</Text>
+        </If>
+        <Text class="text-xs text-muted-foreground">Saved queries are in the sidebar, under History.</Text>
+      </View>
+    </Popover>
+  );
+}
+
+/** Writes a frame's rows to a file in Downloads (the clipboard on the web). */
+function ExportRows(props: { frame: Frame; tid: (part: string) => string }) {
+  const store = useStore();
+  const open = signal(false);
+  const run = (format: "csv" | "json") => {
+    open.set(false);
+    void store.exportFrame(props.frame, format);
+  };
+  return (
+    <Popover
+      open={open()}
+      onOpenChange={open.set}
+      placement="bottom"
+      align="end"
+      width={220}
+      testID={props.tid("export")}
+      trigger={<IconButton size="sm" icon="download" label="Export the rows" selected={open()} testID={props.tid("export-open")} />}
+    >
+      <View class="gap-2">
+        <View class="flex-row gap-1.5">
+          <Button size="sm" variant="outline" label="CSV" onPress={() => run("csv")} class="flex-1" testID={props.tid("export-csv")} />
+          <Button size="sm" variant="outline" label="JSON" onPress={() => run("json")} class="flex-1" testID={props.tid("export-json")} />
+        </View>
+        <Text class="text-xs text-muted-foreground">
+          {store.filesAvailable() ? "Every row the query returned, to a file in Downloads." : "Every row the query returned, to the clipboard."}
+        </Text>
+      </View>
+    </Popover>
   );
 }
 
@@ -368,6 +472,10 @@ function FrameCard(props: { frame: Frame; index: number }) {
 function FrameBody(props: { frame: Frame; tid: (part: string) => string }) {
   const store = useStore();
   const f = () => props.frame;
+  // A result with no nodes has no graph: its Graph tab is left out, and a frame still set to it shows the table.
+  const hasNodes = () => (f().result?.nodes.length ?? 0) > 0;
+  const views = () => (hasNodes() ? VIEWS : VIEWS.filter((v) => v.value !== "graph"));
+  const view = (): FrameView => (f().view === "graph" && !hasNodes() ? "table" : f().view);
   return (
     <>
       <If when={f().status === "running"}>
@@ -393,32 +501,35 @@ function FrameBody(props: { frame: Frame; tid: (part: string) => string }) {
       <If when={f().status === "done" && f().result !== undefined}>
         <View class="min-h-9 flex-row flex-wrap items-center justify-between gap-x-2 px-2">
           <Tabs orientation="horizontal" accessibilityLabel="Result view" class="flex-row items-center" indicatorClass="bottom-0 h-0.5 bg-primary mx-2">
-            <Each of={VIEWS} key={(option) => option.value}>
+            <Each of={views()} key={(option) => option.value}>
               {(option) => (
                 <Tab
-                  selected={f().view === option().value}
+                  selected={view() === option().value}
                   onPress={() => store.notebook.setView(f().id, option().value)}
                   class={`h-9 ${TAB_STYLE}`}
                   testID={props.tid(`view-${option().value}`)}
                 >
-                  <Icon name={option().icon} size={14} tone={f().view === option().value ? "primary" : "muted-foreground"} />
-                  <Text class={`text-xs font-medium ${f().view === option().value ? "text-foreground" : "text-muted-foreground"}`}>{option().label}</Text>
+                  <Icon name={option().icon} size={14} tone={view() === option().value ? "primary" : "muted-foreground"} />
+                  <Text class={`text-xs font-medium ${view() === option().value ? "text-foreground" : "text-muted-foreground"}`}>{option().label}</Text>
                 </Tab>
               )}
             </Each>
           </Tabs>
-          <Text class="py-1 pr-1 text-xs text-muted-foreground tabular-nums" testID={props.tid("summary")}>
-            {frameSummary(f())}
-          </Text>
+          <View class="flex-row items-center gap-1">
+            <Text class="py-1 pr-1 text-xs text-muted-foreground tabular-nums" testID={props.tid("summary")}>
+              {frameSummary(f())}
+            </Text>
+            <ExportRows frame={f()} tid={props.tid} />
+          </View>
         </View>
         <View style={{ height: FRAME_HEIGHT }} class="border-t border-border">
-          <If when={f().view === "graph"}>
+          <If when={view() === "graph"}>
             <FrameGraph frame={f()} tid={props.tid} />
           </If>
-          <If when={f().view === "table"}>
+          <If when={view() === "table"}>
             <FrameTable frame={f()} tid={props.tid} />
           </If>
-          <If when={f().view === "raw"}>
+          <If when={view() === "raw"}>
             <FrameRaw frame={f()} tid={props.tid} />
           </If>
         </View>
@@ -442,16 +553,21 @@ function FrameGraph(props: { frame: Frame; tid: (part: string) => string }) {
     const sel = controller.selection();
     return sel && sel.kind === "node" ? maps().nodes.get(sel.node.id) ?? null : null;
   });
+  // The graph takes every wheel over it, which would stop the notebook scrolling at each frame. So it
+  // rests under a cover that lets the wheel through to the notebook, and wakes in one of two ways: a
+  // press, until the pointer leaves it; or ⌘ / Ctrl held over it, to zoom with the wheel, until the key
+  // is let go.
+  const active = signal<"press" | "key" | null>(null);
+  const zoomKey = (e: { modifiers: { platform: boolean; control: boolean } }) => e.modifiers.platform || e.modifiers.control;
   return (
-    <If
-      when={maps().nodes.size > 0}
-      else={
-        <View class="flex-1 items-center justify-center p-6">
-          <Text class="text-sm text-muted-foreground">No nodes to draw. The table has the rows.</Text>
-        </View>
-      }
+    <View
+      class="relative flex-1"
+      onMouseLeave={() => active.set(null)}
+      onMouseMove={(e) => {
+        if (active() === "key" && !zoomKey(e)) active.set(null);
+      }}
     >
-      <View class="relative flex-1">
+      <View class="flex-1" style={{ pointerEvents: active() ? "auto" : "none" }}>
         <GraphView<DbNode, DbRel>
           data={data()}
           controller={controller}
@@ -462,34 +578,50 @@ function FrameGraph(props: { frame: Frame; tid: (part: string) => string }) {
           testID={props.tid("graph")}
           style={{ flex: 1 }}
         />
-        <View class="absolute bottom-2 right-2 flex-row gap-0.5">
-          <Surface class="flex-row p-0.5">
-            <IconButton size="sm" icon="zoomOut" label="Zoom out" onPress={() => controller.zoomOut()} />
-            <IconButton size="sm" icon="zoomIn" label="Zoom in" onPress={() => controller.zoomIn()} />
-            <IconButton size="sm" icon="fit" label="Fit" onPress={() => controller.fit()} />
-          </Surface>
-        </View>
-        <If when={selected()}>
-          {(n) => (
-            <Surface class="absolute bottom-2 left-2 max-w-[360px] gap-1 p-2.5" testID={props.tid("selected")}>
-              <View class="flex-row flex-wrap items-center gap-1">
-                <Each of={n().labels}>{(l) => <Badge text={l()} dot={paletteColor(store.perspective.style(l()).color, colorScheme())} />}</Each>
-                <Text class="text-sm font-medium text-foreground">{nodeCaption(n(), store.perspective.style(store.perspective.categoryOf(n())).caption)}</Text>
-              </View>
-              <Each of={Object.entries(n().properties).slice(0, 8)} key={([k]) => k}>
-                {(entry) => (
-                  <View class="flex-row gap-2">
-                    <Text class="w-24 text-xs text-muted-foreground line-clamp-1">{entry()[0]}</Text>
-                    <Text class="flex-1 text-xs text-foreground line-clamp-2">{valueText(entry()[1])}</Text>
-                    <Text class="text-[10px] text-muted-foreground">{valueKind(entry()[1])}</Text>
-                  </View>
-                )}
-              </Each>
-            </Surface>
-          )}
-        </If>
       </View>
-    </If>
+      <If when={!active()}>
+        <View
+          class="absolute inset-0 items-start p-2"
+          role="button"
+          accessibilityLabel="Pan and zoom the graph"
+          onPress={() => active.set("press")}
+          onMouseMove={(e) => {
+            if (zoomKey(e)) active.set("key");
+          }}
+          testID={props.tid("graph-rest")}
+        >
+          <Text class="rounded-md bg-background/80 px-1.5 py-0.5 text-[11px] text-muted-foreground">
+            {`Click to pan and zoom, or ${platform.os === "macos" ? "⌘" : "Ctrl"} + scroll to zoom`}
+          </Text>
+        </View>
+      </If>
+      <View class="absolute bottom-2 right-2 flex-row gap-0.5">
+        <Surface class="flex-row p-0.5">
+          <IconButton size="sm" icon="zoomOut" label="Zoom out" onPress={() => controller.zoomOut()} />
+          <IconButton size="sm" icon="zoomIn" label="Zoom in" onPress={() => controller.zoomIn()} />
+          <IconButton size="sm" icon="fit" label="Fit" onPress={() => controller.fit()} />
+        </Surface>
+      </View>
+      <If when={selected()}>
+        {(n) => (
+          <Surface class="absolute bottom-2 left-2 max-w-[360px] gap-1 p-2.5" testID={props.tid("selected")}>
+            <View class="flex-row flex-wrap items-center gap-1">
+              <Each of={n().labels}>{(l) => <Badge text={l()} dot={paletteColor(store.perspective.style(l()).color, colorScheme())} />}</Each>
+              <Text class="text-sm font-medium text-foreground">{nodeCaption(n(), store.perspective.style(store.perspective.categoryOf(n())).caption)}</Text>
+            </View>
+            <Each of={Object.entries(n().properties).slice(0, 8)} key={([k]) => k}>
+              {(entry) => (
+                <View class="flex-row gap-2">
+                  <Text class="w-24 text-xs text-muted-foreground line-clamp-1">{entry()[0]}</Text>
+                  <Text class="flex-1 text-xs text-foreground line-clamp-2">{valueText(entry()[1])}</Text>
+                  <Text class="text-[10px] text-muted-foreground">{valueKind(entry()[1])}</Text>
+                </View>
+              )}
+            </Each>
+          </Surface>
+        )}
+      </If>
+    </View>
   );
 }
 

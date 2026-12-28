@@ -111,6 +111,9 @@ export function ScenesMenu() {
           />
         </View>
       </If>
+      <If when={store.filesAvailable()}>
+        <Button size="sm" variant="outline" icon="image" label="Export image (PNG)" disabled={empty()} onPress={() => store.exportImage()} testID="scene-export-image" />
+      </If>
       <View class="flex-row gap-1.5">
         <Button size="sm" variant="outline" icon="copy" label="Copy scene" disabled={empty()} onPress={() => store.copyScene()} class="flex-1" testID="scene-copy" />
         <Button

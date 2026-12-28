@@ -252,3 +252,23 @@ fn reports_a_server_that_is_not_there() {
     };
     assert!(!err.is_empty());
 }
+
+#[test]
+fn an_address_leaves_out_the_uris_credentials() {
+    assert_eq!(imp::address("bolt://db.example:7688"), "db.example:7688");
+    assert_eq!(imp::address("neo4j+s://db.example/graph?x=1"), "db.example:7687");
+    assert_eq!(imp::address("bolt://neo4j:secret@db.example:7687"), "db.example:7687");
+    assert_eq!(imp::address("bolt://neo4j:secret@db.example"), "db.example:7687");
+}
+
+#[test]
+fn durations_keep_their_sign() {
+    let debug = |months: i64, days: i64, seconds: i64, nanos: i64| {
+        format!("{:?}", neo4rs::BoltDuration::new(months.into(), days.into(), seconds.into(), nanos.into()))
+    };
+    assert_eq!(imp::duration(&debug(14, 3, 90, 0)), "P14M3DT90S");
+    assert_eq!(imp::duration(&debug(0, 0, -3600, 0)), "P0M0DT-3600S");
+    assert_eq!(imp::duration(&debug(0, -1, -1, 500_000_000)), "P0M-1DT-0.5S");
+    assert_eq!(imp::duration(&debug(0, 0, 1, 250_000_000)), "P0M0DT1.25S");
+    assert_eq!(imp::duration("something else"), "something else");
+}

@@ -15,6 +15,7 @@ import { fromPlain, type DbNode, type DbRel, type GraphResult, type Table, type 
 import {
   EMPTY_SCHEMA,
   SourceError,
+  whole,
   type Direction,
   type ExpandOptions,
   type GraphSource,
@@ -138,14 +139,48 @@ export function looksLikeNgql(text: string): boolean {
 // ---------------------------------------------------------------------------------------------------------
 // The gateway's values
 
+/** Marks an integer `parseGateway` kept as its digits: no text of the gateway's starts with it. */
+const EXACT = "\u0001";
+
+/**
+ * The gateway's JSON, with the integers a JavaScript number can't hold kept as their digits: an INT64 VID
+ * (a `hash()`, say) read as a number comes back rounded, and is then another vertex's ID or no one's.
+ */
+export function parseGateway(text: string): unknown {
+  let out = "";
+  let i = 0;
+  const number = /-?\d+(\.\d+)?([eE][+-]?\d+)?/y;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j + 1;
+    } else if (ch === "-" || (ch >= "0" && ch <= "9")) {
+      number.lastIndex = i;
+      const token = number.exec(text)?.[0] ?? ch;
+      out += /^-?\d{16,}$/.test(token) && !Number.isSafeInteger(Number(token)) ? `"\\u0001${token}"` : token;
+      i += token.length;
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return JSON.parse(out);
+}
+
+const exact = (v: unknown): v is string => typeof v === "string" && v.startsWith(EXACT);
+
 /** A gateway value: numbers and booleans as JSON, nulls as "NULL", dates and collections as nGQL text. */
 export function gatewayValue(v: unknown): Value {
   if (v === "NULL" || v === "__NULL__" || v === null || v === undefined) return { type: "Null" };
   if (v === "_EMPTY_") return { type: "Null" };
+  if (exact(v)) return { type: "Integer", value: v.slice(EXACT.length) };
   return fromPlain(v);
 }
 
-const vidText = (v: string | number) => String(v);
+const vidText = (v: string | number) => (exact(v) ? v.slice(EXACT.length) : String(v));
 
 export function gatewayNode(v: GatewayVertex): DbNode {
   const properties: Record<string, Value> = {};
@@ -166,7 +201,7 @@ export function gatewayRel(e: GatewayEdge): DbRel {
   for (const [k, x] of Object.entries(e.properties ?? {})) properties[k] = gatewayValue(x);
   const src = vidText(e.srcID);
   const dst = vidText(e.dstID);
-  return { id: `${src}|${e.edgeName}|${e.rank ?? 0}|${dst}`, type: e.edgeName, start: src, end: dst, properties };
+  return { id: `${src}|${e.edgeName}|${vidText(e.rank ?? 0)}|${dst}`, type: e.edgeName, start: src, end: dst, properties };
 }
 
 export function gatewayGraph(result: GatewayResult): GraphResult {
@@ -346,7 +381,7 @@ async function readGateway(res: Response): Promise<unknown> {
   const text = await res.text();
   let json: { code?: number; data?: unknown; message?: string } | null = null;
   try {
-    json = text ? JSON.parse(text) : null;
+    json = text ? (parseGateway(text) as { code?: number; data?: unknown; message?: string }) : null;
   } catch {
     // not JSON
   }
@@ -365,7 +400,7 @@ async function request(url: string, init: RequestInit): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await whole(await fetch(url, { ...init, signal: controller.signal }));
   } catch (e: any) {
     if (e?.code === "ERR_ACCESS_DENIED") {
       throw new SourceError(`Petal isn't allowed to reach ${e.resource ?? url}. Add its host to capabilities.network in nsh.json.`, "ERR_ACCESS_DENIED");

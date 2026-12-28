@@ -91,6 +91,27 @@ export function createScene() {
     rels.set(new Map());
   }
 
+  /**
+   * The database changed under the scene: `changed` elements take their new properties and `removed` ones go,
+   * here and in every step undo can go back to, so undo never shows what the database no longer holds.
+   */
+  function applyEdit(edit: { changedNodes?: DbNode[]; changedRels?: DbRel[]; removedNodes?: string[]; removedRels?: string[] }) {
+    const goneNodes = new Set(edit.removedNodes ?? []);
+    const goneRels = new Set(edit.removedRels ?? []);
+    const apply = (s: Snapshot): Snapshot => {
+      const n = new Map(s.nodes);
+      for (const id of goneNodes) n.delete(id);
+      for (const node of edit.changedNodes ?? []) if (n.has(node.id)) n.set(node.id, node);
+      const r = new Map([...s.rels].filter(([id, rel]) => !goneRels.has(id) && !goneNodes.has(rel.start) && !goneNodes.has(rel.end)));
+      for (const rel of edit.changedRels ?? []) if (r.has(rel.id)) r.set(rel.id, rel);
+      return { nodes: n, rels: r };
+    };
+    const now = apply({ nodes: nodes(), rels: rels() });
+    history.update((h) => h.map(apply));
+    nodes.set(now.nodes);
+    rels.set(now.rels);
+  }
+
   function undo(): boolean {
     const h = history();
     const last = h[h.length - 1];
@@ -110,7 +131,7 @@ export function createScene() {
 
   const canUndo = computed(() => history().length > 0);
 
-  return { nodes, rels, add, dismiss, dismissRel, keepOnly, replace, clear, undo, reset, canUndo };
+  return { nodes, rels, add, applyEdit, dismiss, dismissRel, keepOnly, replace, clear, undo, reset, canUndo };
 }
 
 export type Scene = ReturnType<typeof createScene>;

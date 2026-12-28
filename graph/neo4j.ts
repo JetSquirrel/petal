@@ -20,12 +20,14 @@ import {
   searchStatement,
   type Statement,
 } from "./cypher";
+import { deleteStatement, removePropertyStatement, setPropertyStatement, type GraphEditor } from "./edit";
 import { decodeRows } from "./encoded";
 import { boltConnectError, boltUri } from "./memgraph";
 import { asNumber, fromPlain, plainProps, valueText, type DbNode, type DbRel, type GraphResult, type Value } from "./model";
 import {
   EMPTY_SCHEMA,
   SourceError,
+  whole,
   type ExpandOptions,
   type GraphSource,
   type NeighborhoodEntry,
@@ -376,6 +378,18 @@ export class Neo4jSource implements GraphSource {
     }
   }
 
+  /** Runs an edit, and fails when it found nothing to change: the element was deleted meanwhile. */
+  private async change(st: Statement): Promise<void> {
+    const res = await this.run(st);
+    if ((asNumber(res.rows[0]?.[0]) ?? 0) === 0) throw new SourceError("It is no longer in the database. Nothing was changed.", "GONE");
+  }
+
+  readonly editor: GraphEditor = {
+    setProperty: (element, key, value) => this.change(setPropertyStatement(element, key, value, this.dialect)),
+    removeProperty: (element, key) => this.change(removePropertyStatement(element, key, this.dialect)),
+    remove: (element) => this.change(deleteStatement(element, this.dialect)),
+  };
+
   async search(spec: SearchSpec, limit: number): Promise<GraphResult> {
     const res = await this.run(searchStatement(spec, limit, this.schemaCache, this.dialect));
     return { nodes: res.nodes, rels: res.rels, rows: res.rows.length, table: { columns: res.fields, rows: res.rows } };
@@ -421,7 +435,7 @@ async function request(url: string, init: RequestInit): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await whole(await fetch(url, { ...init, signal: controller.signal }));
   } catch (e: any) {
     if (e?.code === "ERR_ACCESS_DENIED") {
       throw new SourceError(`Petal isn't allowed to reach ${e.resource ?? url}. Add its host to capabilities.network in nsh.json.`, "ERR_ACCESS_DENIED");

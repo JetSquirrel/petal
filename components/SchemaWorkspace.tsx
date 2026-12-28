@@ -1,9 +1,10 @@
-import { colorScheme, computed, effect, Scroll, signal, Text, View } from "nsh";
+import { colorScheme, computed, effect, resource, Scroll, signal, Text, View } from "nsh";
 import { createGraphController, GraphView, type GraphData } from "nsh-graph";
 import type { SchemaPattern, SearchSpec } from "../graph/source";
 import { rdfName } from "../graph/sparql";
 import { useStore } from "../store/app";
 import { paletteColor } from "../store/perspective";
+import { coverage } from "../store/schemaProperties";
 import { Button, Icon, IconButton, Row, SectionTitle, Segmented, Spinner, Swatch, TextField } from "../ui";
 
 type Catalog = "label" | "relationship";
@@ -173,6 +174,7 @@ export function SchemaWorkspace() {
                     testID="schema-browse"
                   />
                 </View>
+                <SchemaProperties kind={entry().kind} name={entry().name} />
                 <SectionTitle title="Relationship patterns" detail={String(entry().links.length)} />
                 <If when={entry().links.length > 0} else={<Text class="pb-2 text-xs text-muted-foreground">No known patterns</Text>}>
                   <Scroll class="max-h-28">
@@ -197,6 +199,43 @@ export function SchemaWorkspace() {
           </If>
         </View>
       </View>
+    </View>
+  );
+}
+
+/** The properties of a label's nodes or a type's relationships, with their value types, from a sample. */
+function SchemaProperties(props: { kind: Catalog; name: string }) {
+  const store = useStore();
+  const sample = resource(
+    () => ({ kind: props.kind, name: props.name, source: store.source() }),
+    (of) => store.sampleProperties(of.kind, of.name),
+  );
+  return (
+    <View testID="schema-properties">
+      <SectionTitle
+        title="Properties"
+        detail={sample() ? `${sample()!.properties.length}, from ${sample()!.sampled} sampled` : undefined}
+        action={sample.loading() ? <Spinner size={12} /> : undefined}
+      />
+      <If when={sample.error() !== undefined}>
+        <Text class="pb-1 text-xs text-destructive">Couldn't read a sample to list the properties.</Text>
+      </If>
+      <If when={sample() && sample()!.properties.length === 0}>
+        <Text class="pb-1 text-xs text-muted-foreground">{sample()!.sampled ? "No properties in the sample." : "Nothing to sample."}</Text>
+      </If>
+      <If when={sample() && sample()!.properties.length > 0}>
+        <Scroll class="max-h-32">
+          <Each of={sample()!.properties} key={(p) => p.key}>
+            {(p) => (
+              <View class="min-h-6 flex-row items-center gap-3 px-2" testID={`schema-property-${p().key}`}>
+                <Text class="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{p().key}</Text>
+                <Text class="text-xs text-muted-foreground">{p().kinds.join(" or ")}</Text>
+                <Text class="w-20 text-right text-xs text-muted-foreground tabular-nums">{coverage(p(), sample()!.sampled)}</Text>
+              </View>
+            )}
+          </Each>
+        </Scroll>
+      </If>
     </View>
   );
 }

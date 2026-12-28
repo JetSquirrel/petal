@@ -49,6 +49,41 @@ export function layoutOf(ids: Iterable<string>, place: (id: string) => { x: numb
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
+/** Whether `v` is a property value as Petal keeps them (`graph/model.ts`'s `Value`), all the way down. */
+function valueOk(v: unknown): boolean {
+  if (!isObject(v)) return false;
+  switch (v.type) {
+    case "Null":
+      return true;
+    case "Boolean":
+      return typeof v.value === "boolean";
+    case "Float":
+      return typeof v.value === "number";
+    case "Integer":
+    case "String":
+      return typeof v.value === "string";
+    case "Text":
+      return typeof v.value === "string" && typeof v.kind === "string";
+    case "List":
+      return Array.isArray(v.value) && v.value.every(valueOk);
+    case "Map":
+      return isObject(v.value) && Object.values(v.value).every(valueOk);
+    default:
+      return false;
+  }
+}
+
+const propertiesOk = (p: unknown) => isObject(p) && Object.values(p).every(valueOk);
+// A file written by hand or by another program with plain values (`"name": "Ada"`) is refused here, where
+// it can be said, rather than breaking the scene when it is drawn.
+const nodeOk = (n: unknown) => isObject(n) && typeof n.id === "string" && Array.isArray(n.labels) && n.labels.every((l) => typeof l === "string") && propertiesOk(n.properties);
+const relOk = (r: unknown) =>
+  isObject(r) && typeof r.id === "string" && typeof r.type === "string" && typeof r.start === "string" && typeof r.end === "string" && propertiesOk(r.properties);
+
+/** A scene the web build kept in Storage, when it is whole. */
+const storedOk = (s: unknown): s is SavedScene =>
+  isObject(s) && typeof s.name === "string" && typeof s.savedAt === "number" && Array.isArray(s.nodes) && s.nodes.every(nodeOk) && Array.isArray(s.rels) && s.rels.every(relOk) && isObject(s.layout);
+
 /** Reads a scene back from JSON, checking its shape: the scene, or a message saying what is wrong. */
 export function parseSceneFile(text: string): { scene: SceneFile } | { error: string } {
   let data: unknown;
@@ -61,9 +96,6 @@ export function parseSceneFile(text: string): { scene: SceneFile } | { error: st
   const nodes = Array.isArray(data.nodes) ? data.nodes : null;
   const rels = Array.isArray(data.rels) ? data.rels : null;
   if (!nodes || !rels) return { error: "The scene is damaged: it has no nodes or relationships." };
-  const nodeOk = (n: unknown) => isObject(n) && typeof n.id === "string" && Array.isArray(n.labels) && isObject(n.properties);
-  const relOk = (r: unknown) =>
-    isObject(r) && typeof r.id === "string" && typeof r.type === "string" && typeof r.start === "string" && typeof r.end === "string" && isObject(r.properties);
   if (!nodes.every(nodeOk) || !rels.every(relOk)) return { error: "The scene is damaged: some of its nodes or relationships are incomplete." };
   const layout: Record<string, NodePlace> = {};
   if (isObject(data.layout)) {
@@ -121,7 +153,7 @@ export function createSavedScenes(options: { files?: boolean } = {}) {
       } else {
         const raw = await Storage.getItem(storageKey(sourceKey));
         const parsed = raw ? JSON.parse(raw) : [];
-        found = Array.isArray(parsed) ? parsed : [];
+        found = Array.isArray(parsed) ? parsed.filter(storedOk) : [];
       }
       if (key === sourceKey) list.set(sorted(found));
     } catch {

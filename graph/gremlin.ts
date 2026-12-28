@@ -18,6 +18,7 @@ import { fromPlain, containsText, type DbNode, type DbRel, type GraphResult, typ
 import {
   EMPTY_SCHEMA,
   SourceError,
+  whole,
   type Direction,
   type ExpandOptions,
   type GraphSource,
@@ -360,7 +361,7 @@ export class HttpTransport implements Transport {
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     let res: Response;
     try {
-      res = await fetch(this.url, { method: "POST", headers, body: JSON.stringify(requestBody(script, this.conn.traversal)), signal: controller.signal });
+      res = await whole(await fetch(this.url, { method: "POST", headers, body: JSON.stringify(requestBody(script, this.conn.traversal)), signal: controller.signal }));
     } catch (e: any) {
       throw networkError(e, this.url);
     } finally {

@@ -1,4 +1,5 @@
 /** The shared interface for schema discovery, query execution, and graph exploration. */
+import type { GraphEditor } from "./edit";
 import type { DbRel, GraphResult } from "./model";
 
 export interface LabelInfo {
@@ -76,8 +77,19 @@ export interface GraphSource {
   /** The relationships whose two ends are both among `ids`. */
   relationshipsAmong(ids: string[]): Promise<DbRel[]>;
   neighborhood(id: string): Promise<NeighborhoodEntry[]>;
+  /** Writes the inspector's edits; missing on a source Petal only reads. */
+  readonly editor?: GraphEditor;
   /** Lets go of what the source holds (an embedded database's folder) once Petal moves to another. */
   close?(): void;
+}
+
+/**
+ * `res` with its body already read. A driver reads it while its timeout still runs, so a server that sends
+ * its headers and then stalls is given up on like one that never answers.
+ */
+export async function whole(res: Response): Promise<Response> {
+  const body = await res.text();
+  return { status: res.status, ok: res.ok, headers: res.headers, text: async () => body, json: async () => JSON.parse(body) } as Response;
 }
 
 /** Thrown with a message meant for the person, not a stack. */

@@ -139,6 +139,11 @@ test("queries that write are told from queries that read", () => {
   // A quote in a comment doesn't hide what comes after it, and `--` is a relationship in Cypher, not a comment.
   expect(looksLikeWrite("// it's fine\nMATCH (n) DELETE n", "Cypher")).toBe("uses DELETE");
   expect(looksLikeWrite("MATCH (a)--(b) DELETE a", "Cypher")).toBe("uses DELETE");
+  // Commands that change the server without changing data.
+  expect(looksLikeWrite("STOP DATABASE neo4j", "Cypher")).toBe("uses STOP DATABASE");
+  expect(looksLikeWrite("TERMINATE TRANSACTIONS 'neo4j-transaction-1'", "Cypher")).toBe("uses TERMINATE TRANSACTIONS");
+  expect(looksLikeWrite("FREE MEMORY", "Cypher")).toBe("uses FREE MEMORY");
+  expect(looksLikeWrite("MATCH (n) WHERE n.stop = 1 RETURN n.database, n.start", "Cypher")).toBeNull();
 
   expect(looksLikeWrite("GO FROM 'a' OVER follow YIELD dst(edge)", "nGQL")).toBeNull();
   expect(looksLikeWrite("MATCH (v) RETURN v # INSERT in a comment", "nGQL")).toBeNull();

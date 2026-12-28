@@ -80,7 +80,8 @@ aren't in that release. Run Petal from a checkout to use them.
   folder (`scenes/<database>/`), up to 8 MB; the web build keeps them in its storage, up to 1.5 MB each. **Export
   file** writes the scene to Downloads as JSON (`petal-scene/1`), and **Open file…** opens one, so you can pass a
   scene to someone connected to the same database; **Copy scene** and **Paste scene** do the same through the
-  clipboard. A saved scene keeps its nodes' properties as they were when it was saved.
+  clipboard. A saved scene keeps its nodes' properties as they were when it was saved. **Export image (PNG)** writes
+  the whole scene as the canvas draws it to Downloads (desktop apps).
 - **Sidebar.** **Overview** lists the database's labels and relationship types, with counts where available. Select
   an item to add its matches to the scene. **History** keeps each database's queries and can copy them or open them
   in a new Notebook tab for editing. **Styles** controls node colors, sizes and captions, and the visibility of
@@ -88,10 +89,18 @@ aren't in that release. Run Petal from a checkout to use them.
   the styles for each database.
 - **Inspector.** Labels, typed properties (Integer, Float, Date, List and so on), the node's ID, and copying the
   properties as JSON.
+- **Editing data.** On Neo4j and the demo graph, the pencil beside **Properties** turns editing on for this
+  connection. Then a text, number or boolean property can be edited (keeping its type, or as another you pick), a
+  property added or removed, and the node or relationship deleted after you confirm; a node goes with all its
+  relationships. Each edit is written to the database when you save it, and can't be undone from Petal. Lists,
+  maps and dates are shown but not edited. Edits to the demo graph last until Petal restarts, and Cypher on the
+  demo graph still reads the original. The Neo4j statements are tested as text, not yet against a server.
 - **Layouts.** Force, tree (hierarchical), circle and grid. Use pan, zoom and fit on the canvas, and toggle the
   relationship-type labels.
 - **Schema.** Open the Schema workspace (Ctrl/⌘ + 3 on desktop) to view the graph's labels, relationship types and
   known patterns. Filter the catalog by name, select an item to see its patterns, and open matching data in Explore.
+  A selected label or type also lists its **properties** with their value types and how many of a sample of 50
+  nodes or relationships have each; the notebook's completion offers those keys too.
   Refresh schema reloads the catalog and the notebook's schema completions while keeping the scene. Some drivers
   discover patterns by sampling the data.
 - **Notebook.** Open Notebook (Ctrl/⌘ + 2) to run a query or search phrase with **Run** or Ctrl/⌘ + Enter. Use **+**
@@ -99,6 +108,9 @@ aren't in that release. Run Petal from a checkout to use them.
   viewed as a **Graph**, a **Table**, or **Raw** JSON and added to the scene. Use the frame's controls to edit, rerun,
   fold, or close it. The notebook holds up to 50 frames. Petal remembers each database's frame queries and brings them back folded on the next
   connection. The demo graph accepts search phrases and read-only Cypher.
+  The bookmark in the editor's header **saves the query** under a name for this database; saved queries are in the
+  sidebar's History tab under **Saved**, to open in a new tab, copy or delete. The download button on a result
+  writes **every row it returned as CSV or JSON** to Downloads (on the web, to the clipboard).
   **Save** (Ctrl/⌘ + S) writes the notebook to a file in Downloads (`petal-notebook/1` JSON: each frame's query,
   author and view, one per line block so it diffs well, plus the kind of database it was written for). **Open…**
   (Ctrl/⌘ + Shift + O) replaces the frames with a file's queries, folded and not run, to run against the database

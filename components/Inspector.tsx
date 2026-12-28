@@ -3,6 +3,7 @@
  * by type and direction, each one press away from the scene.
  */
 import { Clipboard, colorScheme, resource, Scroll, signal, Text, View } from "nsh";
+import { editText, guessType, isScalar, parseScalar, SCALAR_TYPES, type ElementRef, type ScalarType, type ScalarValue } from "../graph/edit";
 import { nodeCaption, valueKind, valueText, type DbNode, type DbRel, type Value } from "../graph/model";
 import { useStore } from "../store/app";
 import { paletteColor } from "../store/perspective";
@@ -174,7 +175,7 @@ function NodeDetails(props: { node: DbNode }) {
         <ExpandFilters ids={[props.node.id]} labels={props.node.labels} hood={hood() ?? []} />
 
         <Separator />
-        <Properties properties={props.node.properties} id={props.node.id} />
+        <Properties properties={props.node.properties} element={{ kind: "node", id: props.node.id }} />
       </View>
     </Scroll>
   );
@@ -313,14 +314,116 @@ function RelDetails(props: { rel: DbRel }) {
           }}
         />
         <Separator />
-        <Properties properties={props.rel.properties} id={props.rel.id} />
+        <Properties properties={props.rel.properties} element={{ kind: "rel", id: props.rel.id }} />
       </View>
     </Scroll>
   );
 }
 
-function Properties(props: { properties: Record<string, Value>; id: string }) {
+/**
+ * A value being typed, with the type it is saved as: the property's own when one is edited, else what the text
+ * reads as (`42` an Integer, `true` a Boolean) until the person picks one.
+ */
+function ValueEditor(props: { text: string; type?: ScalarType; saveLabel: string; onSave: (value: ScalarValue) => Promise<string | null>; onCancel: () => void; testID: string }) {
+  const text = signal(props.text);
+  const picked = signal<ScalarType | undefined>(props.type);
+  const error = signal<string | null>(null);
+  const saving = signal(false);
+  const type = () => picked() ?? guessType(text());
+  const save = async () => {
+    if (saving()) return;
+    const parsed = parseScalar(text(), type());
+    if ("error" in parsed) return error.set(parsed.error);
+    saving.set(true);
+    const failed = await props.onSave(parsed.value);
+    saving.set(false);
+    error.set(failed);
+  };
+  return (
+    <View class="gap-1.5" testID={props.testID}>
+      <TextField
+        size="sm"
+        value={text()}
+        onChange={(v) => {
+          text.set(v);
+          error.set(null);
+        }}
+        onSubmit={save}
+        invalid={error() !== null}
+        autoFocus
+        verbatim
+        placeholder="Value"
+        accessibilityLabel="Property value"
+        testID={`${props.testID}-value`}
+      />
+      <View role="radiogroup" accessibilityLabel="Value type" class="flex-row flex-wrap gap-1">
+        <Each of={SCALAR_TYPES}>
+          {(t) => (
+            <Chip
+              label={t()}
+              selected={type() === t()}
+              onPress={() => {
+                picked.set(t());
+                error.set(null);
+              }}
+              testID={`${props.testID}-type-${t()}`}
+            />
+          )}
+        </Each>
+      </View>
+      <If when={error()}>{(e) => <Text class="text-xs text-destructive" testID={`${props.testID}-error`}>{e()}</Text>}</If>
+      <View class="flex-row gap-1.5">
+        <Button size="sm" variant="primary" label={saving() ? "Saving…" : props.saveLabel} disabled={saving()} onPress={save} testID={`${props.testID}-save`} />
+        <Button size="sm" variant="ghost" label="Cancel" onPress={props.onCancel} testID={`${props.testID}-cancel`} />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * Keyed on the element: what is being typed, an armed delete and the last failure belong to the element they
+ * were started on, so selecting another starts fresh instead of carrying them over to it.
+ */
+function Properties(props: { properties: Record<string, Value>; element: ElementRef }) {
+  return (
+    <Each of={[`${props.element.kind}:${props.element.id}`]}>
+      {() => <ElementProperties properties={props.properties} element={props.element} />}
+    </Each>
+  );
+}
+
+function ElementProperties(props: { properties: Record<string, Value>; element: ElementRef }) {
   const store = useStore();
+  const editing = () => store.canEdit() && store.editing();
+  /** The key being edited; "" while a new property is typed; null for none. */
+  const open = signal<string | null>(null);
+  const newKey = signal("");
+  const confirmDelete = signal(false);
+  const failure = signal<string | null>(null);
+  const what = () => (props.element.kind === "node" ? "node" : "relationship");
+  const attached = () => {
+    if (props.element.kind !== "node") return 0;
+    let n = 0;
+    for (const r of store.scene.rels().values()) if (r.start === props.element.id || r.end === props.element.id) n++;
+    return n;
+  };
+  const remove = async (key: string) => {
+    const failed = await store.removeProperty(props.element, key);
+    failure.set(failed);
+    if (!failed) store.notify(`Removed ${key}.`);
+  };
+  const saveNew = async (value: ScalarValue) => {
+    const key = newKey().trim();
+    if (!key) return "Give the property a key.";
+    if (key in props.properties) return "That key is already there. Edit it instead.";
+    const failed = await store.setProperty(props.element, key, value);
+    if (!failed) {
+      newKey.set("");
+      open.set(null);
+      store.notify(`Added ${key}.`);
+    }
+    return failed;
+  };
   const entries = () => Object.entries(props.properties).sort(([a], [b]) => a.localeCompare(b));
   const copy = async () => {
     const plain: Record<string, string> = {};
@@ -337,30 +440,113 @@ function Properties(props: { properties: Record<string, Value>; id: string }) {
       <SectionTitle
         title="Properties"
         detail={String(entries().length)}
-        action={<IconButton size="sm" icon="copy" label="Copy as JSON" onPress={copy} testID="copy-properties" />}
+        action={
+          <View class="flex-row items-center gap-0.5">
+            <If when={store.canEdit()}>
+              <IconButton
+                size="sm"
+                icon="pencil"
+                label={store.editing() ? "Stop editing" : "Edit the data"}
+                selected={store.editing()}
+                onPress={() => {
+                  store.editing.update((on) => !on);
+                  open.set(null);
+                  confirmDelete.set(false);
+                  failure.set(null);
+                }}
+                testID="edit-toggle"
+              />
+            </If>
+            <IconButton size="sm" icon="copy" label="Copy as JSON" onPress={copy} testID="copy-properties" />
+          </View>
+        }
       />
+      <If when={failure()}>{(e) => <Text class="text-xs text-destructive" testID="edit-error">{e()}</Text>}</If>
       <If when={entries().length === 0}>
         <Text class="text-xs text-muted-foreground">No properties.</Text>
       </If>
       <Each of={entries()} key={([k]) => k}>
         {(entry) => (
           <View class="gap-0.5">
-            <View class="flex-row items-baseline justify-between gap-2">
-              <Text class="text-xs font-medium text-muted-foreground line-clamp-1">
+            <View class="flex-row items-center justify-between gap-2">
+              <Text class="min-w-0 flex-1 text-xs font-medium text-muted-foreground line-clamp-1">
                 {entry()[0]}
               </Text>
               <Text class="text-xs text-muted-foreground/70">{valueKind(entry()[1])}</Text>
+              <If when={editing() && open() !== entry()[0]}>
+                <View class="flex-row">
+                  <If when={isScalar(entry()[1])}>
+                    <IconButton size="sm" icon="pencil" tone="muted-foreground" label={`Edit ${entry()[0]}`} onPress={() => open.set(entry()[0])} testID={`edit-${entry()[0]}`} />
+                  </If>
+                  <IconButton size="sm" icon="trash" tone="muted-foreground" label={`Remove ${entry()[0]}`} onPress={() => remove(entry()[0])} testID={`remove-${entry()[0]}`} />
+                </View>
+              </If>
             </View>
-            <Text class="text-sm text-sidebar-foreground select-text">
-              {valueText(entry()[1])}
-            </Text>
+            <If
+              when={editing() && open() === entry()[0] && isScalar(entry()[1])}
+              else={
+                <Text class="text-sm text-sidebar-foreground select-text" testID={`property-${entry()[0]}`}>
+                  {valueText(entry()[1])}
+                </Text>
+              }
+            >
+              <ValueEditor
+                text={editText(entry()[1] as ScalarValue)}
+                type={entry()[1].type as ScalarType}
+                saveLabel="Save"
+                onSave={async (value) => {
+                  const failed = await store.setProperty(props.element, entry()[0], value);
+                  if (!failed) open.set(null);
+                  return failed;
+                }}
+                onCancel={() => open.set(null)}
+                testID="edit-value"
+              />
+            </If>
           </View>
         )}
       </Each>
+      <If when={editing()}>
+        <If
+          when={open() === ""}
+          else={<Button size="sm" variant="outline" icon="plus" label="Add a property" class="self-start" onPress={() => open.set("")} testID="add-property" />}
+        >
+          <View class="gap-1.5 rounded-md border border-border p-2">
+            <TextField size="sm" value={newKey()} onChange={newKey.set} placeholder="Key" verbatim accessibilityLabel="Property key" testID="add-key" />
+            <ValueEditor text="" saveLabel="Add" onSave={saveNew} onCancel={() => open.set(null)} testID="add-value" />
+          </View>
+        </If>
+        <If
+          when={confirmDelete()}
+          else={<Button size="sm" variant="outline" icon="trash" label={`Delete this ${what()}…`} class="self-start" onPress={() => confirmDelete.set(true)} testID="delete-element" />}
+        >
+          <View class="gap-1.5 rounded-md border border-destructive p-2" testID="delete-confirm">
+            <Text class="text-xs text-foreground">
+              {props.element.kind === "node"
+                ? `Delete this node from the database, with all its relationships${attached() ? ` (${attached()} of them are in the scene)` : ""}? This can't be undone.`
+                : "Delete this relationship from the database? This can't be undone."}
+            </Text>
+            <View class="flex-row gap-1.5">
+              <Button
+                size="sm"
+                variant="danger"
+                label="Delete"
+                onPress={async () => {
+                  const failed = await store.deleteElement(props.element);
+                  failure.set(failed);
+                  confirmDelete.set(false);
+                }}
+                testID="delete-confirm-yes"
+              />
+              <Button size="sm" variant="ghost" label="Cancel" onPress={() => confirmDelete.set(false)} testID="delete-confirm-no" />
+            </View>
+          </View>
+        </If>
+      </If>
       <View class="gap-0.5 pt-1">
         <Text class="text-xs font-medium text-muted-foreground">Element ID</Text>
         <Text class="font-mono text-xs text-muted-foreground select-text">
-          {props.id}
+          {props.element.id}
         </Text>
       </View>
     </View>

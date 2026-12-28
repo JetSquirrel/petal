@@ -11,6 +11,7 @@ import { mergeResults, valueText, type GraphResult, type Table, type Value } fro
 import { parsePhrase } from "../graph/phrase";
 import type { NotebookCell } from "./notebookFile";
 import { errorMessage, SourceError, type GraphSource, type Schema } from "../graph/source";
+import { csvField } from "./sceneTable";
 
 export type FrameView = "graph" | "table" | "raw";
 
@@ -171,21 +172,30 @@ export function createNotebook(deps: NotebookDeps) {
     return { result: { ...among, rows: result.rows }, ms };
   }
 
+  /** The latest run of each frame: a frame edited and run again while it runs shows the newer run's result. */
+  const latestRun = new Map<number, number>();
+  let runs = 0;
+
   async function runFrame(id: number) {
     const frame = frames().find((f) => f.id === id);
     if (!frame) return;
     const from = deps.source();
+    const run = ++runs;
+    latestRun.set(id, run);
+    const superseded = () => deps.source() !== from || latestRun.get(id) !== run;
     recordQuery(frame.text);
     patch(id, { status: "running", error: undefined, collapsed: false });
     try {
       const { result, ms } = await execute(frame.text);
-      if (deps.source() !== from) return;
+      if (superseded()) return;
       deps.onResult?.(result);
       const view: FrameView = result.nodes.length ? frame.view : frame.view === "graph" ? "table" : frame.view;
       patch(id, { status: "done", result, ms, view });
     } catch (e) {
-      if (deps.source() !== from) return;
+      if (superseded()) return;
       patch(id, { status: "error", error: errorMessage(e), result: undefined });
+    } finally {
+      if (latestRun.get(id) === run) latestRun.delete(id);
     }
   }
 
@@ -295,6 +305,13 @@ export function tableRecords(table: Table): Record<string, unknown>[] {
     table.columns.forEach((c, i) => (out[c] = row[i] === undefined ? null : plainValue(row[i])));
     return out;
   });
+}
+
+/** The rows as CSV (RFC 4180), a header of the column names first; a null is an empty field. */
+export function tableCsv(table: Table): string {
+  const line = (fields: string[]) => fields.map(csvField).join(",");
+  const cell = (v: Value | undefined) => (!v || v.type === "Null" ? "" : valueText(v));
+  return [line(table.columns), ...table.rows.map((row) => line(table.columns.map((_, i) => cell(row[i]))))].join("\r\n") + "\r\n";
 }
 
 /** A cell as one line of text, for the table. */
