@@ -1,6 +1,9 @@
-/** A popup next to what opened it: a style editor, a menu of choices. */
+/**
+ * A popup next to what opened it: a style editor, a menu of choices. The trigger is a `Button`, an `IconButton` or
+ * nsh-ui's own `Button`: a press on another pressable (a `Row`) doesn't open it.
+ */
 import type { JSX } from "nsh";
-import { Popover as BasePopover } from "nsh/base";
+import { Popover as UiPopover } from "nsh-ui";
 
 export function Popover(props: {
   trigger: JSX.Element;
@@ -13,21 +16,17 @@ export function Popover(props: {
   testID?: string;
 }) {
   return (
-    <BasePopover
+    <UiPopover
       open={props.open}
       onOpenChange={(e) => props.onOpenChange?.(e.open)}
       placement={props.placement ?? "right"}
       align={props.align ?? "start"}
-      offset={6}
-      margin={12}
       testID={props.testID}
       trigger={props.trigger}
-      popupClass="gap-3 rounded-lg border border-border bg-popover p-3 shadow-lg transition-all duration-150 ease-out"
-      popupStartingClass="opacity-0 scale-95"
-      popupEndingClass="opacity-0 scale-95"
-      popupStyle={{ width: props.width ?? 260 }}
+      class="gap-3"
+      style={{ width: props.width ?? 260 }}
     >
       {props.children}
-    </BasePopover>
+    </UiPopover>
   );
 }

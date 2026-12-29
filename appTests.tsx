@@ -252,6 +252,29 @@ export function appTests(platform: "windows" | "macos") {
     expect(app.value("id:edit-value-value")).toBe("Tomás Rocha");
   });
 
+  test("form fields show their labels", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("id:connection");
+    await app.press("id:connection");
+    await app.press("id:new-connection");
+    await app.waitFor("id:driver-neo4j");
+    await app.press("id:driver-neo4j");
+    await app.waitFor("id:connect-test");
+    const texts = app.texts();
+    for (const label of ["Name", "Protocol", "Password"]) expect(texts).toContain(label);
+  });
+
+  test("a category's row opens its style editor", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("id:example-Person");
+    await app.press("id:sidebar-tab-styles");
+    await app.press("label:Project: style");
+    await app.waitFor("id:size-large");
+    await app.press("id:size-large");
+    await app.press("label:Project: style");
+    await app.waitUntil(() => !app.shows("id:size-large"));
+  });
+
   test("expand with filters brings in neighbors of one label, with words, up to a limit", async () => {
     const app = await open("./App.tsx", DESKTOP);
     await app.waitFor("id:example-Person");

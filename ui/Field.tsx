@@ -1,6 +1,6 @@
 /** Text inputs and the field around them: label, control, description, error. */
-import { Text, View, type InputRef, type JSX } from "nsh";
-import { Input } from "nsh/base";
+import { Text, type JSX } from "nsh";
+import { Field as UiField, FieldDescription, FieldError, FieldLabel, Input, type InputRef } from "nsh-ui";
 
 export interface TextFieldProps {
   value: string;
@@ -41,26 +41,24 @@ export function TextField(props: TextFieldProps) {
       autoCorrect={props.verbatim ? false : undefined}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
-      class={
-        props.bare
-          ? `h-8 bg-transparent text-sm text-foreground placeholder:text-muted-foreground ${props.class ?? ""}`
-          : `${props.size === "sm" ? "h-8 text-xs" : "h-9 text-sm"} rounded-(--radius) border bg-background px-3 text-foreground placeholder:text-muted-foreground focus:border-ring ${
-              props.invalid ? "border-destructive" : "border-input"
-            } ${props.mono ? "font-mono" : ""} ${props.class ?? ""}`
-      }
+      variant={props.bare ? "unstyled" : "default"}
+      size={props.size ?? "md"}
+      invalid={props.invalid}
+      class={`${props.bare ? "h-8" : ""} ${props.mono ? "font-mono" : ""} ${props.class ?? ""}`}
     />
   );
 }
 
 export function Field(props: { label: string; description?: string; error?: string | null; children: JSX.Element; class?: string }) {
   return (
-    <View class={`gap-1.5 ${props.class ?? ""}`}>
-      <Text class="text-xs font-medium text-foreground">{props.label}</Text>
+    <UiField invalid={!!props.error} class={props.class}>
+      <FieldLabel>
+        {/* nsh-ui 0.2.0's FieldLabel doesn't draw a string that is a binding, only one in a Text. */}
+        <Text>{props.label}</Text>
+      </FieldLabel>
       {props.children}
-      <If when={props.error}>{(e) => <Text class="text-xs text-destructive">{e()}</Text>}</If>
-      <If when={!props.error && props.description}>
-        <Text class="text-xs text-muted-foreground">{props.description}</Text>
-      </If>
-    </View>
+      <If when={props.error}>{(e) => <FieldError>{e()}</FieldError>}</If>
+      <If when={!props.error && props.description}>{(d) => <FieldDescription>{d()}</FieldDescription>}</If>
+    </UiField>
   );
 }

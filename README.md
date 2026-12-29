@@ -26,7 +26,7 @@ cargo test --manifest-path hawdb-helper/Cargo.toml -- --ignored --nocapture   # 
 ```
 
 nsh-graph is an nshm from crates.io (`nsh.json` → `"dependencies"`, pinned in `nsh.lock`; `nsh update nsh-graph`
-updates it). The Rust crate (`Cargo.toml`, `src/`) is declared in `nsh.json` (`"rust": "."`). Development builds run
+updates it). So is [nsh-ui](https://ui.nsh.dev), which draws the controls in `ui/`; `theme.json` sets its tokens. The Rust crate (`Cargo.toml`, `src/`) is declared in `nsh.json` (`"rust": "."`). Development builds run
 the HawDB helper built from this checkout (`hawdb-helper/target/release`), so build it once before `nsh run` or
 `nsh test`. That takes a few minutes. Petal needs nsh 0.11 or later (`nsh upgrade stable`).
 
