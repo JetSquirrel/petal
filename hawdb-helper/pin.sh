@@ -13,7 +13,7 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
 file="$root/graph/hawdbHelper.ts"
-url="https://github.com/JetSquirrel/petal/releases/download/hawdb-helper-v${version}/SHA256SUMS"
+url="https://github.com/NativeShellCloud/petal/releases/download/hawdb-helper-v${version}/SHA256SUMS"
 work="$(mktemp -d "$root/graph/.pin-hawdb.XXXXXX")"
 trap 'rm -f "$work/SHA256SUMS" "$work/hawdbHelper.ts"; rmdir "$work"' EXIT
 

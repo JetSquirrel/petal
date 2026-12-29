@@ -4,7 +4,7 @@
 
 Petal is a graph database IDE for **Neo4j**, **Memgraph**, **PuppyGraph**, **TigerGraph**, **Amazon Neptune**,
 **NebulaGraph**, **ArcadeDB**, **FalkorDB**, Gremlin servers, **HawDB**, and **SPARQL** endpoints. It is a [Native Shell (NSH)](https://nsh.dev) app written in TSX, with
-a small Rust crate, and it draws the graph with [nsh-graph](https://github.com/JetSquirrel/nsh-graph). It runs as a native app on
+a small Rust crate, and it draws the graph with [nsh-graph](https://github.com/NativeShellCloud/nsh-graph). It runs as a native app on
 Windows, macOS and Linux, and on the web (without HawDB, Memgraph, PuppyGraph and FalkorDB, which need the desktop apps). On the desktops HawDB is a separate program that Petal downloads the first
 time you use it, so it isn't part of the app's download.
 
@@ -36,7 +36,7 @@ Downloads (exports).
 
 ## Releases
 
-[Petal 0.3.0](https://github.com/JetSquirrel/petal/releases/tag/v0.3.0) has Windows installers (`.exe`), macOS disk
+[Petal 0.3.0](https://github.com/NativeShellCloud/petal/releases/tag/v0.3.0) has Windows installers (`.exe`), macOS disk
 images (`.dmg`), and Debian and Ubuntu packages (`.deb`) for x86-64 and ARM64. The release also includes portable
 archives, a static web bundle, and SHA-256 checksum files. The macOS apps use ad hoc signing. The Linux builds
 target Ubuntu 24.04 with GTK 4 and WebKitGTK 6.0. `.github/workflows/release.yml` builds them all when a
