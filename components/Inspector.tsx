@@ -145,7 +145,7 @@ function NodeDetails(props: { node: DbNode }) {
         <Separator />
 
         <View class="gap-1">
-          <SectionTitle title="Relationships" action={hood.loading() ? <Spinner size={12} /> : undefined} />
+          <SectionTitle title="Relationships" action={hood.loading() ? <Spinner size="xs" class="text-muted-foreground" /> : undefined} />
           <If when={hood.error() !== undefined}>
             <Text class="text-xs text-destructive">Couldn't read this node's relationships.</Text>
           </If>

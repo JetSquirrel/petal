@@ -4,6 +4,7 @@ import { Tab, Tabs } from "nsh/base";
 import { useStore } from "../store/app";
 import { paletteColor, PALETTE_SIZE, type SizeChoice } from "../store/perspective";
 import { sceneCounts } from "../store/sceneGraph";
+import { Button as TriggerButton } from "nsh-ui";
 import { Button, Icon, IconButton, Popover, Row, SectionTitle, Segmented, Switch, Swatch } from "../ui";
 import { QueryHistory } from "./QueryHistory";
 
@@ -211,13 +212,16 @@ function CategoryStyleRow(props: { name: string }) {
       <Popover
         testID={`category-${props.name}`}
         trigger={
-          <Row class="flex-1" accessibilityLabel={`${props.name}: style`}>
+          // nsh-ui's own Button: its popover doesn't hear presses on another pressable, such as a Row.
+          <TriggerButton variant="ghost" class="flex-1 justify-start gap-2 px-2" accessibilityLabel={`${props.name}: style`}>
             <Swatch color={color()} size={12} />
-            <Text class={`flex-1 text-sm ${style().hidden ? "text-muted-foreground line-through" : "text-sidebar-foreground"} line-clamp-1`}>
-              {props.name}
-            </Text>
+            <View class="min-w-0 flex-1">
+              <Text class={`text-sm font-normal ${style().hidden ? "text-muted-foreground line-through" : "text-sidebar-foreground"} line-clamp-1`}>
+                {props.name}
+              </Text>
+            </View>
             <Icon name="chevronRight" size={13} tone="muted-foreground" />
-          </Row>
+          </TriggerButton>
         }
       >
         <CategoryEditor name={props.name} />

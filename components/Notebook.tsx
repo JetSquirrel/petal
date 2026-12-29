@@ -480,7 +480,7 @@ function FrameBody(props: { frame: Frame; tid: (part: string) => string }) {
     <>
       <If when={f().status === "running"}>
         <View class="flex-row items-center gap-2 px-4 py-6">
-          <Spinner />
+          <Spinner size="sm" class="text-muted-foreground" />
           <Text class="text-sm text-muted-foreground">Running…</Text>
         </View>
       </If>

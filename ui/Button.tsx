@@ -1,36 +1,32 @@
 /**
- * Buttons: actions in the app. `variant` says how much the action matters, `size` where it sits; the look,
- * hover, press, focus and disabled states are all here, from theme tokens.
+ * Buttons: actions in the app. nsh-ui's `Button` draws them, from the theme's tokens; this adds Petal's icons, and
+ * the tooltip with its shortcut that every icon button has. `variant` says how much the action matters, `size`
+ * where it sits.
  */
-import { Text, type JSX } from "nsh";
-import { Button as BaseButton, Tooltip as BaseTooltip } from "nsh/base";
+import { Button as UiButton, Tooltip as UiTooltip } from "nsh-ui";
 import { Icon, type IconName, type IconTone } from "./Icon";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "outline" | "danger";
 export type ButtonSize = "sm" | "md";
 
-const SURFACE: Record<ButtonVariant, string> = {
-  primary: "bg-primary hover:bg-primary/90 active:bg-primary/80",
-  secondary: "bg-secondary hover:bg-accent active:bg-accent selected:bg-accent",
-  ghost: "hover:bg-accent active:bg-accent selected:bg-accent",
-  outline: "border border-border bg-background hover:bg-accent active:bg-accent selected:bg-accent",
-  danger: "bg-destructive hover:bg-destructive/90 active:bg-destructive/80",
+const VARIANT = {
+  primary: "default",
+  secondary: "secondary",
+  ghost: "ghost",
+  outline: "outline",
+  danger: "destructive",
+} as const;
+
+/** The icons are canvases, which don't take the button's text color: each variant names its ink. */
+const INK: Record<ButtonVariant, IconTone> = {
+  primary: "primary-foreground",
+  secondary: "secondary-foreground",
+  ghost: "foreground",
+  outline: "foreground",
+  danger: "destructive-foreground",
 };
 
-const INK: Record<ButtonVariant, { text: string; icon: IconTone }> = {
-  primary: { text: "text-primary-foreground", icon: "primary-foreground" },
-  secondary: { text: "text-secondary-foreground", icon: "secondary-foreground" },
-  ghost: { text: "text-foreground", icon: "foreground" },
-  outline: { text: "text-foreground", icon: "foreground" },
-  danger: { text: "text-destructive-foreground", icon: "destructive-foreground" },
-};
-
-const SIZE: Record<ButtonSize, { box: string; text: string; icon: number; square: string }> = {
-  sm: { box: "h-7 px-2 gap-1.5 rounded-md", text: "text-xs", icon: 14, square: "h-7 w-7 rounded-md" },
-  md: { box: "h-8 px-3 gap-2 rounded-(--radius)", text: "text-sm", icon: 16, square: "h-8 w-8 rounded-(--radius)" },
-};
-
-const BASE = "flex-row items-center justify-center focus-visible:ring-2 ring-ring disabled:opacity-50 transition-colors";
+const ICON_SIZE: Record<ButtonSize, number> = { sm: 14, md: 16 };
 
 export interface ButtonProps {
   label: string;
@@ -49,23 +45,24 @@ export interface ButtonProps {
 }
 
 export function Button(props: ButtonProps) {
-  const v = () => props.variant ?? "secondary";
-  const s = () => props.size ?? "md";
+  const ink = () => INK[props.variant ?? "secondary"];
+  const iconSize = () => ICON_SIZE[props.size ?? "md"];
   return (
-    <BaseButton
-      onPress={props.onPress}
+    <UiButton
+      variant={VARIANT[props.variant ?? "secondary"]}
+      size={props.size ?? "md"}
+      onPress={() => props.onPress?.()}
       disabled={props.disabled}
       selected={props.selected}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
-      class={`${BASE} ${SIZE[s()].box} ${SURFACE[v()]} ${props.class ?? ""}`}
+      class={props.class}
+      labelClass="min-w-0 shrink line-clamp-1"
     >
-      <If when={props.icon}>{(name) => <Icon name={name()} size={SIZE[s()].icon} tone={INK[v()].icon} />}</If>
-      <Text class={`${SIZE[s()].text} font-medium ${INK[v()].text} line-clamp-1`}>
-        {props.label}
-      </Text>
-      <If when={props.trailingIcon}>{(name) => <Icon name={name()} size={SIZE[s()].icon - 2} tone={INK[v()].icon} />}</If>
-    </BaseButton>
+      <If when={props.icon}>{(name) => <Icon name={name()} size={iconSize()} tone={ink()} />}</If>
+      {props.label}
+      <If when={props.trailingIcon}>{(name) => <Icon name={name()} size={iconSize() - 2} tone={ink()} />}</If>
+    </UiButton>
   );
 }
 
@@ -87,36 +84,20 @@ export interface IconButtonProps {
 }
 
 export function IconButton(props: IconButtonProps) {
-  const v = () => props.variant ?? "ghost";
-  const s = () => props.size ?? "md";
   return (
-    <BaseButton
-      onPress={props.onPress}
+    <UiButton
+      iconOnly
+      variant={VARIANT[props.variant ?? "ghost"]}
+      size={props.size ?? "md"}
+      onPress={() => props.onPress?.()}
       disabled={props.disabled}
       selected={props.selected}
       testID={props.testID}
       accessibilityLabel={props.label}
-      tooltip={<Tooltip text={props.shortcut ? `${props.label}  ${props.shortcut}` : props.label} />}
-      class={`${BASE} ${SIZE[s()].square} ${SURFACE[v()]} ${props.class ?? ""}`}
+      tooltip={<UiTooltip placement="bottom">{props.shortcut ? `${props.label}  ${props.shortcut}` : props.label}</UiTooltip>}
+      class={props.class}
     >
-      <Icon name={props.icon} size={SIZE[s()].icon} tone={props.tone ?? INK[v()].icon} />
-    </BaseButton>
-  );
-}
-
-/** A tooltip's bubble: what a `tooltip` prop shows. */
-export function Tooltip(props: { text: string }) {
-  return (
-    <TooltipBubble>
-      <Text class="text-xs text-popover-foreground">{props.text}</Text>
-    </TooltipBubble>
-  );
-}
-
-function TooltipBubble(props: { children: JSX.Element }) {
-  return (
-    <BaseTooltip placement="bottom" offset={6} class="rounded-md border border-border bg-popover px-2 py-1 shadow-md">
-      {props.children}
-    </BaseTooltip>
+      <Icon name={props.icon} size={ICON_SIZE[props.size ?? "md"]} tone={props.tone ?? INK[props.variant ?? "ghost"]} />
+    </UiButton>
   );
 }

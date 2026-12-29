@@ -2,7 +2,8 @@
  * The search field: type a phrase (a label, a pattern, words, or Cypher) and pick one of the readings
  * offered below it. Up and Down move through them, Enter runs the highlighted one, Escape closes them.
  */
-import { computed, Overlay, signal, Text, View, type InputRef, type ViewRef } from "nsh";
+import { computed, Overlay, signal, Text, View, type ViewRef } from "nsh";
+import type { InputRef } from "nsh-ui";
 import { parsePhrase, suggest, type Suggestion, type SuggestionPart } from "../graph/phrase";
 import { useStore } from "../store/app";
 import { paletteColor } from "../store/perspective";
@@ -95,7 +96,7 @@ export function SearchBar(props: { class?: string }) {
           class="flex-1"
         />
         <If when={store.busy()}>
-          <Spinner />
+          <Spinner size="sm" class="text-muted-foreground" />
         </If>
         <If when={text() !== ""}>
           <View

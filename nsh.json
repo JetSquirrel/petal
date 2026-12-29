@@ -25,6 +25,7 @@
     }
   },
   "dependencies": {
-    "nsh-graph": "^0.8.0"
+    "nsh-graph": "^0.8.0",
+    "nsh-ui": "^0.2.0"
   }
 }

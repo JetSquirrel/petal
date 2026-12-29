@@ -146,7 +146,7 @@ export function SchemaWorkspace() {
             />
             <If when={data().nodes.length > 0} else={
               <View class="absolute inset-0 items-center justify-center gap-2" style={{ pointerEvents: "none" }}>
-                <If when={store.connection() === "connecting"}><Spinner size={20} /></If>
+                <If when={store.connection() === "connecting"}><Spinner class="size-5 text-muted-foreground" /></If>
                 <Text class="text-sm text-muted-foreground">{store.connection() === "connecting" ? "Reading schema…" : "No graph structure to display"}</Text>
               </View>
             }>
@@ -215,7 +215,7 @@ function SchemaProperties(props: { kind: Catalog; name: string }) {
       <SectionTitle
         title="Properties"
         detail={sample() ? `${sample()!.properties.length}, from ${sample()!.sampled} sampled` : undefined}
-        action={sample.loading() ? <Spinner size={12} /> : undefined}
+        action={sample.loading() ? <Spinner size="xs" class="text-muted-foreground" /> : undefined}
       />
       <If when={sample.error() !== undefined}>
         <Text class="pb-1 text-xs text-destructive">Couldn't read a sample to list the properties.</Text>

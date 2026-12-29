@@ -85,7 +85,7 @@ function SceneToolbar() {
       </Text>
       <IconButton icon="zoomIn" label="Zoom in" onPress={() => store.graph.zoomIn()} testID="zoom-in" />
       <IconButton icon="fit" label="Fit to the scene" onPress={() => store.graph.fit()} testID="fit" />
-      <Separator vertical class="mx-1 my-1.5" />
+      <Separator orientation="vertical" class="mx-1 my-1.5" />
       <Segmented label="Layout" value={s().layout} options={LAYOUTS} onChange={(layout) => store.updateSettings({ layout })} testID="layout" />
       <IconButton icon="relayout" label="Lay out again" onPress={() => store.graph.relayout()} testID="relayout" />
       <IconButton
@@ -103,7 +103,7 @@ function SceneToolbar() {
         testID="table-toggle"
       />
       <ScenesMenu />
-      <Separator vertical class="mx-1 my-1.5" />
+      <Separator orientation="vertical" class="mx-1 my-1.5" />
       <IconButton icon="undo" label="Undo" shortcut={shortcutText("Z")} disabled={!store.scene.canUndo()} onPress={() => store.undo()} testID="undo" />
       <IconButton icon="trash" label="Clear the scene" disabled={store.scene.nodes().size === 0} onPress={() => store.clearScene()} testID="clear" />
     </Surface>
@@ -141,7 +141,7 @@ function EmptyScene() {
         <PetalMark size={44} />
         <If when={store.connection() === "connecting"}>
           <View class="flex-row items-center gap-2">
-            <Spinner />
+            <Spinner size="sm" class="text-muted-foreground" />
             <Text class="text-sm text-muted-foreground">Reading the database's schema…</Text>
           </View>
         </If>

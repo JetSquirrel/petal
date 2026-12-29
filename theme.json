@@ -1,7 +1,35 @@
 {
   "cssVars": {
     "theme": {
-      "radius": "0.5rem"
+      "radius": "0.5rem",
+      "ring-width": "3px",
+      "ring-opacity": 0.5,
+      "text-control-sm": "12px",
+      "button-radius": "8px",
+      "button-padding-x-sm": "8px",
+      "button-padding-x-md": "12px",
+      "button-with-icon-padding-x-reduction-sm": "0px",
+      "button-with-icon-padding-x-reduction-md": "0px",
+      "input-radius": "8px",
+      "input-height-sm": "32px",
+      "input-height-md": "36px",
+      "input-padding-x-sm": "12px",
+      "label-font-size": "12px",
+      "field-gap": "6px",
+      "field-description-font-size": "12px",
+      "field-error-font-size": "12px",
+      "badge-padding-y": "2px",
+      "badge-gap": "6px",
+      "popover-radius": "8px",
+      "popover-padding": "12px",
+      "popover-offset": "6px",
+      "popover-margin": "12px",
+      "tooltip-border-width": "1px",
+      "tooltip-shadow": 3,
+      "tooltip-radius": "6px",
+      "tooltip-padding-x": "8px",
+      "tooltip-padding-y": "4px",
+      "tooltip-offset": "6px"
     },
     "light": {
       "background": "#fbfaf9",
@@ -33,7 +61,20 @@
       "sidebar-ring": "#b4235a",
       "success": "#1a7f4e",
       "warning": "#a86200",
-      "scrim": "#1f1c1b66"
+      "scrim": "#1f1c1b66",
+      "button-secondary-hover": "#f6e7ec",
+      "button-ghost-hover": "#f6e7ec",
+      "button-ghost-hover-foreground": "#1f1c1b",
+      "button-outline-hover": "#f6e7ec",
+      "button-outline-hover-foreground": "#1f1c1b",
+      "input-background": "#fbfaf9",
+      "toggle-foreground": "#6b6461",
+      "toggle-hover": "#fbfaf999",
+      "toggle-hover-foreground": "#6b6461",
+      "toggle-pressed": "#fbfaf9",
+      "toggle-pressed-foreground": "#1f1c1b",
+      "tooltip": "#ffffff",
+      "tooltip-foreground": "#1f1c1b"
     },
     "dark": {
       "background": "#161413",
@@ -65,7 +106,21 @@
       "sidebar-ring": "#f0709b",
       "success": "#4cc38a",
       "warning": "#e0a43a",
-      "scrim": "#00000099"
+      "scrim": "#00000099",
+      "button-secondary-hover": "#3a2229",
+      "button-ghost-hover": "#3a2229",
+      "button-ghost-hover-foreground": "#ede9e7",
+      "button-outline-hover": "#3a2229",
+      "button-outline-hover-foreground": "#ede9e7",
+      "button-destructive": "#ef6b62",
+      "input-background": "#161413",
+      "toggle-foreground": "#a39b97",
+      "toggle-hover": "#16141399",
+      "toggle-hover-foreground": "#a39b97",
+      "toggle-pressed": "#161413",
+      "toggle-pressed-foreground": "#ede9e7",
+      "tooltip": "#221f1e",
+      "tooltip-foreground": "#ede9e7"
     }
   }
 }
