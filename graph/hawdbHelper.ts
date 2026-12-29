@@ -12,7 +12,7 @@ import { HawDbHelper } from "petal/native";
 import proc from "process";
 
 export const HELPER_VERSION = "0.1.0";
-const RELEASE = `https://github.com/JetSquirrel/petal/releases/download/hawdb-helper-v${HELPER_VERSION}/`;
+const RELEASE = `https://github.com/NativeShellCloud/petal/releases/download/hawdb-helper-v${HELPER_VERSION}/`;
 
 /** The builds of `HELPER_VERSION`, by `process.platform` and `process.arch`: the gzipped program and its SHA-256. */
 export const BUILDS: Record<string, { target: string; sha256: string }> = {
