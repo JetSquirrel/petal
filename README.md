@@ -36,7 +36,7 @@ Downloads (exports).
 
 ## Releases
 
-[Petal 0.3.0](https://github.com/NativeShellCloud/petal/releases/tag/v0.3.0) has Windows installers (`.exe`), macOS disk
+[Petal 0.4.0](https://github.com/NativeShellCloud/petal/releases/tag/v0.4.0) has Windows installers (`.exe`), macOS disk
 images (`.dmg`), and Debian and Ubuntu packages (`.deb`) for x86-64 and ARM64. The release also includes portable
 archives, a static web bundle, and SHA-256 checksum files. The macOS apps use ad hoc signing. The Linux builds
 target Ubuntu 24.04 with GTK 4 and WebKitGTK 6.0. `.github/workflows/release.yml` builds them all when a
