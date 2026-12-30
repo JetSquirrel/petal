@@ -385,6 +385,8 @@ export function appTests(platform: "windows" | "macos") {
     // So do nodes the canvas no longer has.
     await app.press("id:clear");
     await app.waitFor("id:empty");
+    // The press outside closed the menu: wait until it is gone, or the row is pressed while it leaves.
+    await app.waitUntil(() => !app.shows("id:scene-People"));
     await openPeople();
     expect(await layout()).toEqual(saved);
   });
